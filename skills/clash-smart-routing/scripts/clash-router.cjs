@@ -102,6 +102,13 @@ function controller(ctx, options = {}) {
   const secret = ctx.config.secret ?? base.secret ?? '';
   return (method, route, data) => new Promise((resolve, reject) => {
     if (options.followActive ?? process.env.CLASH_NET_FOLLOW_ACTIVE === '1') (options.activeCheck || assertActive)(ctx.root);
+    // The privileged kernel may reject configuration paths in the GUI user's directory.
+    if (useSocket && serviceSocket && method === 'PUT' && route.split('?')[0] === '/configs' && data?.path) {
+      const configPath = fs.realpathSync(data.path);
+      if (!configPath.startsWith(fs.realpathSync(ctx.root) + path.sep))
+        return reject(Error('Service reload configuration must remain inside the client directory'));
+      data = {...data, path: '', payload: fs.readFileSync(configPath, 'utf8')};
+    }
     const body = data === undefined ? undefined : JSON.stringify(data);
     const target = useSocket ? {socketPath: socket, path: route} : {hostname: new URL('http://' + normalized).hostname.replace(/^\[|\]$/g, ''), port: new URL('http://' + normalized).port, path: route};
     const req = http.request({...target,
@@ -142,7 +149,11 @@ function preserved(before, after) {
 async function settingsFor(ctx, api, args) {
   const file = path.join(ctx.stateDir, 'settings.json');
   const settings = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-  if (args['settings-file']) Object.assign(settings, JSON.parse(fs.readFileSync(args['settings-file'], 'utf8')));
+  if (args['settings-file']) {
+    const updates = JSON.parse(fs.readFileSync(args['settings-file'], 'utf8'));
+    if (Object.hasOwn(updates, 'vpnHosts')) throw Error('Configure vpnIntranetSources instead of setting managed vpnHosts directly');
+    Object.assign(settings, updates);
+  }
   // Legacy node preferences must not create an AI route independent of the UI selection.
   delete settings.preferredNode;
   return settings;
@@ -230,13 +241,16 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const settingsPath = path.join(ctx.stateDir, 'settings.json');
   const settingsBefore = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, 'utf8') : null;
   const settings = await settingsFor(ctx, api, args);
+  if (args.vpnHosts !== undefined) settings.vpnHosts = args.vpnHosts;
   const stateFile = path.join(ctx.stateDir, 'state.json');
   const oldState = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null;
   const currentScript = fs.readFileSync(ctx.scriptFile, 'utf8');
   if (oldState && hash(currentScript) !== oldState.scriptHash) throw Error('Global script changed since installation; review it before updating');
   if (!oldState && currentScript.startsWith(MARKER)) throw Error('Managed script found without its backup; recover state before overwriting');
   const previous = oldState ? fs.readFileSync(oldState.originalScript, 'utf8') : currentScript;
-  const candidate = engine.apply(clone(ctx.config), settings);
+  const clean = clone(ctx.config);
+  const vpnOwnership = require('./vpn-intranet.cjs').prepareCandidate(clean, settings.vpnHosts ?? {}, oldState?.vpnOwnership, ctx.subscription);
+  const candidate = engine.apply(clean, settings);
   const learnedFile = path.join(ctx.stateDir, 'learned.yaml');
   if (settings.monitorEnabled && !fs.existsSync(learnedFile)) io.write(learnedFile, 'payload: []\n');
   preserved((ctx.config.rules || []).filter(r => !engine.managedRule(r)), candidate.rules);
@@ -254,25 +268,67 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   io.write(path.join(backup, 'runtime.json'), JSON.stringify(ctx.config));
   const originalScript = oldState ? oldState.originalScript : path.join(backup, 'Script.js');
   const generated = render(previous, settings);
-  const state = {version: 1, originalScript, scriptHash: hash(generated), backup, subscriptionFile: ctx.subscriptionFile, subscriptionHash, previousState: oldState, settingsBefore};
+  const state = {version: 1, originalScript, scriptHash: hash(generated), backup, subscriptionFile: ctx.subscriptionFile, subscriptionHash, previousState: oldState, settingsBefore, vpnOwnership};
+  let selectedProxy;
+  if (args.vpnHosts !== undefined) {
+    // An automatic DNS update must not undo a newer change made in the UI.
+    const liveConfig = await api('GET', '/configs');
+    if ((liveConfig.mode && liveConfig.mode !== candidate.mode) ||
+        (typeof liveConfig.tun?.enable === 'boolean' && liveConfig.tun.enable !== (candidate.tun?.enable ?? false)) ||
+        ['mixed-port', 'port', 'socks-port', 'redir-port', 'tproxy-port'].some(key =>
+          liveConfig[key] !== undefined && liveConfig[key] !== (candidate[key] ?? 0)))
+      throw Error('Live mode, TUN or listener ports differ from the saved configuration; VPN intranet reload deferred');
+    const main = engine.upstreamTarget(ctx.config, settings);
+    const live = (await api('GET', '/proxies')).proxies;
+    const automatic = live[main]?.now;
+    if (live[automatic]?.type === 'URLTest' && live[automatic].fixed)
+      selectedProxy = {main, automatic, fixed: live[automatic].fixed};
+  }
+  async function retainSelection() {
+    if (!selectedProxy) return;
+    const {main, automatic, fixed} = selectedProxy;
+    const live = (await api('GET', '/proxies')).proxies;
+    if (live[main]?.now === automatic && live[automatic]?.all?.includes(fixed) && !live[automatic].fixed)
+      await api('PUT', '/proxies/' + encodeURIComponent(automatic), {name: fixed});
+  }
+  const writes = [];
+  function replace(file, next) {
+    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    writes.push({file, before, next});
+    io.write(file, next);
+  }
+  let reloadStarted = false;
   try {
-    io.write(ctx.scriptFile, generated);
-    io.write(ctx.runtimeFile, YAML.stringify(candidate));
+    replace(ctx.scriptFile, generated);
+    replace(ctx.runtimeFile, YAML.stringify(candidate));
+    reloadStarted = true;
     await api('PUT', '/configs?force=true', {path: candidatePath});
+    await retainSelection();
     let report;
     for (let i = 0; i < 5; i++) {
       try {report = await verify(ctx, api, settings); break;} catch (error) {if (i === 4) throw error; await sleep(400);}
     }
     if (hash(fs.readFileSync(ctx.subscriptionFile)) !== subscriptionHash) throw Error('Subscription file changed during installation');
-    io.write(stateFile, JSON.stringify(state, null, 2));
-    io.write(path.join(ctx.stateDir, 'settings.json'), JSON.stringify(settings, null, 2));
-    io.write(path.join(ctx.stateDir, 'verification.json'), JSON.stringify(report, null, 2));
+    replace(stateFile, JSON.stringify(state, null, 2));
+    replace(settingsPath, JSON.stringify(settings, null, 2));
+    replace(path.join(ctx.stateDir, 'verification.json'), JSON.stringify(report, null, 2));
     return {...report, subscriptionUnchanged: true, existingRulesPreserved: true, downloadedBytes, backup};
   } catch (error) {
-    io.write(ctx.scriptFile, currentScript);
-    io.write(ctx.runtimeFile, fs.readFileSync(path.join(backup, 'runtime.yaml')));
-    try {await api('PUT', '/configs?force=true', {path: path.join(backup, 'runtime.json')});}
-    catch {throw Error(error.message + '; automatic rollback reload failed, reload the saved original runtime manually');}
+    let restoreFailed = false;
+    for (const {file, before, next} of writes.reverse()) {
+      try {
+        const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+        if (current === before) continue;
+        if (current !== next) { restoreFailed = true; continue; }
+        if (before === null) fs.rmSync(file);
+        else io.write(file, before);
+      } catch { restoreFailed = true; }
+    }
+    if (reloadStarted) {
+      try {await api('PUT', '/configs?force=true', {path: path.join(backup, 'runtime.json')}); await retainSelection();}
+      catch {throw Error(error.message + '; automatic rollback reload failed, reload the saved original runtime manually');}
+    }
+    if (restoreFailed) throw Error(error.message + '; could not restore all managed files, inspect the private backup');
     throw Error(error.message + '; original script and runtime restored');
   }
 }

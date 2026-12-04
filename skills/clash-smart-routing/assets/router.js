@@ -75,7 +75,23 @@ var SmartRouting = (function () {
     var intranet = settings.intranetDomains || [];
     if (!Array.isArray(intranet) || intranet.some(function (d) { return typeof d !== "string" || !/^[a-zA-Z0-9._-]+$/.test(d); }))
       throw new Error("intranetDomains must be domain names without rule syntax");
-    providers[PREFIX + "lan-domain"] = {type: "inline", behavior: "domain", payload: ["+.localhost", "+.local", "+.lan", "+.internal"].concat(intranet.map(function (d) { return "+." + d; }))};
+    var vpnHosts = settings.vpnHosts || {};
+    var vpnNames = Object.keys(vpnHosts);
+    if (vpnNames.length) {
+      config.hosts = config.hosts || {};
+      config.dns = config.dns || {};
+      if (config.dns["use-hosts"] === false || (config.dns["fake-ip-filter-mode"] && config.dns["fake-ip-filter-mode"] !== "blacklist"))
+        throw new Error("VPN intranet mappings require use-hosts and a blacklist Fake-IP filter");
+      var filters = config.dns["fake-ip-filter"] || [];
+      config.dns["fake-ip-filter"] = filters.slice();
+      vpnNames.forEach(function (name) {
+        if (Object.prototype.hasOwnProperty.call(config.hosts, name) && config.hosts[name] !== vpnHosts[name])
+          throw new Error("VPN intranet mapping conflicts with an existing Clash host");
+        config.hosts[name] = vpnHosts[name];
+        if (filters.indexOf(name) < 0) config.dns["fake-ip-filter"].push(name);
+      });
+    }
+    providers[PREFIX + "lan-domain"] = {type: "inline", behavior: "domain", payload: ["+.localhost", "+.local", "+.lan", "+.internal"].concat(intranet.map(function (d) { return "+." + d; }), vpnNames)};
     if (settings.monitorEnabled) providers[PREFIX + "learned"] = {
       type: "file", behavior: "classical", format: "yaml", path: "./smart-routing-state/learned.yaml"
     };

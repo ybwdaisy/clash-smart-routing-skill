@@ -4,7 +4,7 @@ Use this reference for terminal/GUI proxy integration, automatic App following, 
 
 ## Installation and update
 
-Install/update this complete skill in a stable directory with its `yaml` dependency; a repository checkout or the host AI tool’s skill directory both work. Set `skill_dir` to the actual absolute skill path (the directory containing `SKILL.md`); the following example assumes the terminal is at the repository root. Keep exactly one supported App running with its imported subscription. Then:
+Install or update the complete skill and its locked npm dependencies in a stable directory. Set `skill_dir` to the directory containing `SKILL.md`. The example below starts at the repository root with one supported App running and its subscription imported.
 
 ```sh
 skill_dir="$PWD/skills/clash-smart-routing"
@@ -89,3 +89,25 @@ Validate shell on/off, App/port following with distinct native ports, native GUI
 ## TUN and company VPN coexistence
 
 See the repository [TUN/OpenVPN guide](https://github.com/ybwdaisy/clash-smart-routing-skill#tun-模式与-openvpn--公司内网共存) for example exclusions and address selection. These values are device-specific: inspect the actual VPN endpoint and pushed routes; never copy another user's gateway or internal subnets. `proxy status` reports live TUN state but does not automatically create or maintain VPN route exclusions. Preserve the subscription and existing exclusions; configure persistent client overrides, then verify both physical gateway and VPN routes.
+
+## VPN intranet sources
+
+On macOS Clash Verge/Rev, add `vpnIntranetSources` to your private `~/.config/proxy/settings.json`. Choose a source for which the VPN already routes the ingress address outside Clash TUN.
+
+```json
+{
+  "vpnIntranetSources": [
+    {"type": "hosts", "path": "/absolute/path/to/vpn-hosts"}
+  ]
+}
+```
+
+A dedicated hosts-format file accepts private IPv4 or IPv6 ULA addresses followed by fully qualified names and optional comments, for example `10.20.30.40 dashboard.example.test`. Generate this file from the trusted inventory used by your VPN, reverse proxy, or tunnel tool. Avoid pointing this setting at a general hosts file with unrelated entries.
+
+For FRP, use `{"type":"frpc-toml","path":"/absolute/path/to/frpc.toml"}` when the private IP in `serverAddr` also serves the HTTP/HTTPS virtual hosts. The adapter imports `customDomains` for enabled HTTP/HTTPS proxies selected by `start`. For separate ingress addresses, wildcard domains, includes or templates, supply exact hostnames and their private ingress addresses in a hosts-format inventory.
+
+The manager checks sources on its existing event and timer cycle. For each exact hostname it sets a Clash host mapping, a Fake-IP exclusion and a DIRECT rule. If only Clash knows the name, terminal and GUI apps honoring the managed proxy environment reach the local proxy first. Clash resolves the name and connects through the VPN. The manager adds the name to `NO_PROXY` only when its entries in `/etc/hosts` all match the intended private address. Explicit `noProxy` entries take precedence, so check those and any macOS system-proxy exclusions if an app bypasses Clash and fails to resolve the name.
+
+Missing, invalid or conflicting sources retain the last applied mappings. Check `vpnIntranet.status` in `proxy status --json` for `sync-failed`. To retire the managed entries, set `vpnIntranetSources` to `[]` and let the manager synchronize.
+
+Verify the original URL with `proxy exec -- curl -I https://dashboard.example.test/`, substituting your hostname. Use `route -n get <ingress-ip>` to check the VPN interface. For a name known only to Clash, confirm the connection is DIRECT in the client and check a normal public proxy request as a control. Keep the source files and frpc credentials on this device.
