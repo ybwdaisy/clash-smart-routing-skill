@@ -17,6 +17,8 @@ For **all-in-one macOS setup, terminal/GUI proxy, App following, or upgrading th
 
 For **Gas Mask or changing local hosts mappings**, the [hosts bypass section](references/proxy.md#dynamic-hosts-bypass) describes `noProxyHostsFile`. Read active aliases from the configured hosts file and merge them dynamically into `no_proxy`/`NO_PROXY`; preserve manual entries instead of copying a static hostname list. This bypass applies to clients honoring these environment variables, not macOS system-proxy exclusions.
 
+For **private domains reached through a VPN in Clash Verge/Rev**, use [VPN intranet sources](references/proxy.md#vpn-intranet-sources) to map exact hostnames to their private ingress and route them DIRECT. The manager can read a hosts inventory or an frpc TOML file.
+
 For an explicitly requested **clean rebuild that discards legacy proxy settings**, read [fresh setup](references/proxy-fresh.md) and use `proxy-cli.cjs setup --fresh`. This macOS Verge/Rev-only mode snapshots and cleans legacy shell/services and client overrides before rebuilding, preserving subscriptions and unrelated settings. Ordinary setup still preserves old customizations; never turn a diagnosis or ordinary update into a reset.
 
 For **macOS FlClash**, read [native integration and client selection](references/flclash.md) before applying. Its SQLite profile registry, native scripts, preference/controller setup and kernel validation differ from Verge. Do not edit generated runtime YAML as the persistent solution or invoke FlClashCore with Mihomo CLI flags.
@@ -45,7 +47,7 @@ Read [policy and verification notes](references/policy.md) for diagnosis, DNS li
 
 ## Install on this device
 
-Use the skill directory as `<skill-dir>` in these commands. Find Node.js 18+ and npm; use the agent's bundled runtime if needed. If the `yaml` dependency is absent, run `npm --prefix <skill-dir> ci --ignore-scripts --no-audit --no-fund`.
+Use the skill directory as `<skill-dir>` in these commands. Install its locked dependencies with `npm --prefix <skill-dir> ci --ignore-scripts --no-audit --no-fund` on first setup and after a lockfile update. Use Node.js 18+ and npm from the host or the agent's bundled runtime.
 
 ```sh
 node <skill-dir>/scripts/clash-router.cjs discover

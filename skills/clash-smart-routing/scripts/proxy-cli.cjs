@@ -6,7 +6,7 @@ async function status(){
  const state=await c.discover(),cached=c.read('runtime.json'),expected=c.variables(state),actual=Object.fromEntries(c.KEYS.map(k=>[k,c.launchctl('getenv',k)]));
  return {...state,selectionMode:'automatic',manager:manager.serviceStatus(),eventMode:cached?.eventMode||'not-running',metrics:cached?.metrics,
   shell:{optOut:process.env.PROXY_SHELL_MODE==='off',matches:c.KEYS.every(k=>(process.env[k]||null)===expected[k])},launchd:{matches:c.KEYS.every(k=>actual[k]===expected[k]),existingAppsNeedRestart:true},
-  workers:cached?.workers||{},recovery:workerReport(state,'recovery'),learning:workerReport(state,'learning')};
+  workers:cached?.workers||{},vpnIntranet:cached?.vpnIntranet,recovery:workerReport(state,'recovery'),learning:workerReport(state,'learning')};
 }
 function summary(s,brief=false){const lines=['当前客户端：'+(s.clientName||'未确定')+'（自动跟随）'];
  if(s.phase==='ready')lines.push('代理端口：HTTP '+s.ports.http+(s.ports.socks?' / SOCKS '+s.ports.socks:''));else lines.push('状态：'+s.phase+(s.reason?'（'+s.reason+'）':''));

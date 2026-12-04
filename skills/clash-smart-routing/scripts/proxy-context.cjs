@@ -10,20 +10,34 @@ function cleanEnv(env=process.env){return Object.fromEntries(Object.entries(env)
 function defaults(){return {recoveryEnabled:true,learningEnabled:true,noProxy:['localhost','127.0.0.1','::1','.local','.lan','.internal']};}
 function settings(){return {...defaults(),...read('settings.json',{})};}
 function noProxy(values){if(!Array.isArray(values)||values.some(x=>typeof x!=='string'||!x||!/^[-A-Za-z0-9_.*:/]+$/.test(x)))throw Error('Invalid no_proxy entry');return [...new Set(values)].join(',');}
-function hostsNames(file){
- if(!file)return [];
- let text;try{text=fs.readFileSync(file,'utf8')}catch(e){if(e.code==='ENOENT')return [];throw e}
- const names=new Set();
+function hostsAddresses(file){
+ const hosts=new Map();
+ if(!file)return hosts;
+ let text;try{text=fs.readFileSync(file,'utf8')}catch(e){if(e.code==='ENOENT')return hosts;throw e}
  for(const line of text.split(/\r?\n/)){
   const [ip,...aliases]=line.split('#',1)[0].trim().split(/\s+/);
   if(!net.isIP(ip))continue;
-  for(const alias of aliases)if(/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?$/.test(alias))names.add(alias.toLowerCase().replace(/\.$/,''));
+  for(const alias of aliases){
+   if(!/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?$/.test(alias))continue;
+   const name=alias.toLowerCase().replace(/\.$/,'');
+   if(!hosts.has(name))hosts.set(name,new Set());
+   hosts.get(name).add(ip);
+  }
  }
- return [...names];
+ return hosts;
 }
-function variables(context,config=settings()){
+function hostsNames(file){return [...hostsAddresses(file).keys()];}
+function variables(context,config=settings(),systemHostsFile='/etc/hosts'){
  if(context.phase!=='ready')return Object.fromEntries(KEYS.map(k=>[k,null]));
- const http='http://127.0.0.1:'+context.ports.http,socks=context.ports.socks?'socks5h://127.0.0.1:'+context.ports.socks:null,bypass=noProxy([...config.noProxy,...hostsNames(config.noProxyHostsFile)]);
+ const vpn=require('./vpn-intranet.cjs'), applied=vpn.appliedHosts(context);
+ const configured=hostsAddresses(config.noProxyHostsFile);
+ let aliases=[...configured.keys()];
+ if(Object.keys(applied).length){
+  let system;
+  try{system=config.noProxyHostsFile===systemHostsFile?configured:hostsAddresses(systemHostsFile)}catch{system=new Map()}
+  aliases=vpn.bypassNames(applied,system,aliases);
+ }
+ const http='http://127.0.0.1:'+context.ports.http,socks=context.ports.socks?'socks5h://127.0.0.1:'+context.ports.socks:null,bypass=noProxy([...config.noProxy,...aliases]);
  return {http_proxy:http,https_proxy:http,all_proxy:socks,no_proxy:bypass,HTTP_PROXY:http,HTTPS_PROXY:http,ALL_PROXY:socks,NO_PROXY:bypass};
 }
 const quote=value=>"'"+String(value).replace(/'/g,"'\\''")+"'";
