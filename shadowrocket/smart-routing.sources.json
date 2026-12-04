@@ -1,13 +1,13 @@
 {
   "format": 1,
-  "sourceCommit": "3fba4c320c2da3c55dd87244766f4bf43d12982c",
+  "sourceCommit": "424ac186c556e4e1498bbfdfae37d8ed8db22547",
   "updateURL": "https://raw.githubusercontent.com/ybwdaisy/clash-smart-routing-skill/main/shadowrocket/smart-routing.conf",
-  "outputSha256": "bde9032e59b11a91a3b9a2f1afdb67373bb647f91fa960e2d07c0badb48f5cf4",
+  "outputSha256": "44f4adf310e9dda93e054f31adcbed50125c36e15910f4cc9ec2c14824370bae",
   "baseSha256": "f26d0ef8144ba0a4955eb63951ab127719c7c0257d3c70a3f8949fc8e8ed97df",
   "sources": {
     "ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.list",
-      "sha256": "e7a0b41f23edf4c4a19638d4888e95e66749754c6bfb1b53b3ef3a5cf09169f7"
+      "sha256": "f242da3a3dcfa6a6dd1e572beaff91f065b784a033114fb438e54d10f3647084"
     },
     "apple-ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-intelligence.list",
@@ -15,7 +15,7 @@
     },
     "github": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github.list",
-      "sha256": "df4830f1c82e3e5bfef499d48a9540e948bdb83235f1c3fd311780691bfd7fc0"
+      "sha256": "5f6d75da3af88d1993916e943c65e19b0ddec5e934b83509d118b71a7e336192"
     },
     "private": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.list",
@@ -27,7 +27,7 @@
     },
     "icloud": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/icloud.list",
-      "sha256": "d8092fc2646980935731cb04e09c865bb11f175d2a07735f3f6390e8b30aa6c1"
+      "sha256": "c7ad31208abbb74cb84f446b41e4f37a1086401e374f7825d73e79be1eea6e88"
     },
     "apple-dev": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-dev.list",
@@ -39,11 +39,11 @@
     },
     "download-apple-cn": {
       "url": "https://ruleset.skk.moe/Clash/domainset/apple_cdn.txt",
-      "sha256": "353e7f1244fe816019036274f13762ecaf25c29b3f4a01ab952fc3f1281626d3"
+      "sha256": "8baeaa965e91b8109f013da0e986aaa2c4b774ae73fd4e7bd0c0cc312de6d47d"
     },
     "download-microsoft-cn": {
       "url": "https://ruleset.skk.moe/Clash/non_ip/microsoft_cdn.txt",
-      "sha256": "6c65a1a343202aeab12279c427d72bf8f1508629d6b906f39accbe76fe58434e"
+      "sha256": "60aae448fe370fd655f2670254a38d9ab28674e51402f9bb41474aaad88f4dce"
     }
   },
   "remoteSources": {
