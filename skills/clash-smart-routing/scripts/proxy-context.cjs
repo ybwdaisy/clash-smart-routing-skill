@@ -32,8 +32,7 @@ function variables(context,config=settings(),systemHostsFile='/etc/hosts'){
  const vpn=require('./vpn-intranet.cjs'), applied=vpn.appliedSettings(context);
  const hosts=applied.vpnHosts??{};
  const configured=hostsAddresses(config.noProxyHostsFile);
- const zones=applied.vpnZones?.domains??[];
- let aliases=[...configured.keys(),...zones.flatMap(domain=>[domain,'.'+domain])];
+ let aliases=[...configured.keys()];
  if(Object.keys(hosts).length){
   let system;
   try{system=config.noProxyHostsFile===systemHostsFile?configured:hostsAddresses(systemHostsFile)}catch{system=new Map()}

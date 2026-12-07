@@ -123,7 +123,7 @@ tun:
 3. 分别运行 `route -n get <VPN服务器实际IP>` 和 `route -n get <内网服务实际IP>`（替换整个尖括号占位符）。VPN 服务器应走物理出口，内网服务应走 OpenVPN 隧道，不能被 Clash TUN 接管。
 4. 实际访问一个内网服务，再检查 ChatGPT / GitHub 等代理连接；HTTP 有响应只能证明网络可达，不等于业务登录成功。
 
-IP 已通但内部域名不通时，继续检查公司 DNS、Clash DNS 和 hosts 映射，不要一律换成公共 DNS。仅凭两个接口都叫 `utun` 不能判断冲突。
+内网域名打不开时，运行 `proxy doctor <域名>`，例如 `proxy doctor http://git.corp.example.test`。工具会对照系统 DNS、Clash DNS、目标 IP 的路由以及直连和本地代理两条访问路径。只传域名时测试 HTTPS 443，HTTP 或非标准端口请写完整来源地址。后台状态中的「配置已应用」仅表示配置检查通过。
 
 不想手动找地址，可以把这段话交给 AI 助手：
 

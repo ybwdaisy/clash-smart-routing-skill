@@ -155,11 +155,53 @@ async function synchronize(state, sources, router, zones) {
   if (state.phase !== 'ready' || state.selection?.client !== 'verge') return {status: 'waiting-for-verge'};
   const desired = desiredHosts(sources);
   const nextZones = desiredZones(zones);
-  if (JSON.stringify(desired) === JSON.stringify(current) && JSON.stringify(nextZones) === JSON.stringify(appliedZones))
-    return {status: 'ready', entries};
-  const ctx = router.load(state.selection.root);
-  await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones});
-  return {status: 'ready', entries: Object.keys(desired).length};
+  const changed = JSON.stringify(desired) !== JSON.stringify(current) ||
+    JSON.stringify(nextZones) !== JSON.stringify(appliedZones);
+  if (changed) {
+    const ctx = router.load(state.selection.root);
+    await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones});
+  }
+  const hostCount = Object.keys(desired).length;
+  const zoneCount = new Set([...nextZones.domains, ...nextZones.dnsOnly]).size;
+  if (!hostCount && !zoneCount) return {status: 'disabled'};
+  return {status: 'configured', entries: hostCount, zones: zoneCount, changed};
 }
 
-module.exports = {desiredHosts, desiredZones, appliedSettings, bypassNames, prepareCandidate, synchronize};
+// Check only local config and controller metadata. Service/DNS probes belong to doctor <host>.
+function runtimeInspector(router, now = Date.now) {
+  let previousKey, previousResult, checkedAt;
+  return async function inspect(state, sync, revision) {
+    if (sync.status !== 'configured') {
+      previousKey = undefined;
+      return sync;
+    }
+    const key = JSON.stringify([state.generation, revision]);
+    // A controller-only reload need not touch the filesystem or restart the GUI.
+    if (!sync.changed && key === previousKey && now() - checkedAt < 300000) return previousResult;
+    const ctx = router.load(state.selection.root);
+    const {vpnHosts = {}, vpnZones = {}} = appliedSettings(state);
+    const hosts = Object.keys(vpnHosts);
+    const suffixes = list => (list ?? []).map(s => '+.' + s);
+    const domains = hosts.concat(suffixes(vpnZones.domains));
+    const needFilters = domains.concat(suffixes(vpnZones.dnsOnly));
+    const provider = engine.prefix + 'lan-domain';
+    const dns = ctx.config.dns ?? {};
+    const diskMatches = needFilters.every(name => dns['fake-ip-filter']?.includes(name)) &&
+      (!dns['fake-ip-filter-mode'] || dns['fake-ip-filter-mode'] === 'blacklist') &&
+      hosts.every(name => ctx.config.hosts?.[name] === vpnHosts[name]) &&
+      domains.every(name => ctx.config['rule-providers']?.[provider]?.payload?.includes(name));
+    const api = router.controller(ctx, {followActive: true, timeoutMs: 2500});
+    const [rules, providers] = await Promise.all([api('GET', '/rules'), api('GET', '/providers/rules')]);
+    const position = ctx.config.rules?.indexOf('RULE-SET,' + provider + ',DIRECT');
+    const live = rules.rules?.[position];
+    const liveMatches = live?.type === 'RuleSet' && live.payload === provider &&
+      live.proxy === 'DIRECT' && !live.extra?.disabled && providers.providers?.[provider]?.ruleCount > 0;
+    previousResult = {status: diskMatches && liveMatches ? 'configured' : 'runtime-mismatch',
+      entries: sync.entries, zones: sync.zones, serviceVerified: false};
+    previousKey = key;
+    checkedAt = now();
+    return previousResult;
+  };
+}
+
+module.exports = {desiredHosts, desiredZones, appliedSettings, bypassNames, prepareCandidate, synchronize, runtimeInspector};

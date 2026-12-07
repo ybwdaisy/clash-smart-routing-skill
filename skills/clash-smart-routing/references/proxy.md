@@ -103,10 +103,13 @@ On macOS Clash Verge/Rev, optionally add the domain suffixes already resolved by
 }
 ```
 
-- `domains` uses real DNS answers, adds Clash DIRECT rules, and publishes `NO_PROXY` for the suffix and its subdomains. Include a suffix only when the OS can resolve it and the network already routes its private addresses through the VPN. If a name under that suffix has a Clash-only host mapping from an exact source, the manager withholds the automatic suffix bypass unless the system hosts mapping agrees.
-- `dnsOnly` uses real DNS answers for separate CNAME target zones. Those suffixes keep their normal connection rules and proxy environment. Use the narrowest suffix that covers the verified CNAME targets. No addresses are pinned by this setting.
+- `domains` excludes the suffix from Fake-IP and routes matching names DIRECT inside Clash. Adding a zone publishes no automatic suffix-wide `NO_PROXY`. Existing explicit bypass settings and verified exact-host bypasses still apply.
+- `dnsOnly` excludes a suffix (for example a CNAME target zone) from Fake-IP and leaves routing to existing rules.
+- A filter uses the existing DNS upstream. For a split-DNS zone, check the scoped company resolver before configuring a local `nameserver-policy` for just that suffix. Real destination IPs must also have a working VPN route.
 
-The manager uses the existing validated, backed-up reload path and publishes the bypass after the configuration is applied. A failed update retains the previous applied settings. Set `vpnIntranetZones` to `{}` to remove its managed filters and rules. A VPN still needs routes to the real addresses, and DNS names known only to an internal resolver still need that resolver. For an exact hostname without usable DNS, use the sources below.
+Run `proxy doctor <host>` on demand; a bare host tests HTTPS on 443. Use an origin such as `proxy doctor http://git.corp.example.test:8080` for a different protocol or port. Add `--json` for structured output. The command compares the macOS resolver, a configured local Clash DNS listener (when exposed), the controller's upstream DNS query, and matching macOS scoped resolvers. It reads the routes for returned addresses and issues two bounded HEAD requests to the origin, directly and via the active local proxy. It sends no login credentials, follows no redirects and makes no configuration changes. A missing DNS interface is reported as unavailable. A direct request still follows OS routes including TUN; a service response establishes reachability only.
+
+On startup, observed client/config changes and a five-minute local metadata recheck the manager checks the generated filters and live rule/provider presence, without probing private services. `configured` means the overlay passed these configuration checks; service access is unverified until tested for a specific origin. `runtime-mismatch` indicates missing configuration or rules. Set `vpnIntranetZones` to `{}` to retire managed zone entries. Source or apply errors retain the last applied state.
 
 ## VPN intranet sources
 

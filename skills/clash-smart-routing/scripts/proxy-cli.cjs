@@ -6,22 +6,33 @@ async function status(){
  const state=await c.discover(),cached=c.read('runtime.json'),expected=c.variables(state),actual=Object.fromEntries(c.KEYS.map(k=>[k,c.launchctl('getenv',k)]));
  return {...state,selectionMode:'automatic',manager:manager.serviceStatus(),eventMode:cached?.eventMode||'not-running',metrics:cached?.metrics,
   shell:{optOut:process.env.PROXY_SHELL_MODE==='off',matches:c.KEYS.every(k=>(process.env[k]||null)===expected[k])},launchd:{matches:c.KEYS.every(k=>actual[k]===expected[k]),existingAppsNeedRestart:true},
-  workers:cached?.workers||{},vpnIntranet:cached?.vpnIntranet,recovery:workerReport(state,'recovery'),learning:workerReport(state,'learning')};
+  workers:cached?.workers||{},vpnIntranet:state.generation && state.generation===cached?.generation ? cached.vpnIntranet : undefined,recovery:workerReport(state,'recovery'),learning:workerReport(state,'learning')};
 }
 function summary(s,brief=false){const lines=['当前客户端：'+(s.clientName||'未确定')+'（自动跟随）'];
  if(s.phase==='ready')lines.push('代理端口：HTTP '+s.ports.http+(s.ports.socks?' / SOCKS '+s.ports.socks:''));else lines.push('状态：'+s.phase+(s.reason?'（'+s.reason+'）':''));
  lines.push('TUN 虚拟网卡：'+(s.tun?.enabled===true?'已开启':s.tun?.enabled===false?'已关闭':'未知')+(s.tun?.enabled===true&&s.tun.device?'（'+s.tun.device+'）':''));
  lines.push('当前终端：'+(s.shell.optOut?'已关闭':s.shell.matches?'已同步':'未同步；运行 proxy on'), 'GUI 网络：'+(s.transport==='native-vpn'?(s.vpn?.connected?'原生 VPN 已连接':'原生 VPN 未连接'):(s.systemProxy?.matches?'系统代理已同步':s.tun?.enabled===true?'TUN 已开启；系统代理未开启或不匹配':'系统代理未就绪')), '新 GUI 进程环境：'+(s.launchd.matches?'已同步':'未同步'));
+ if(!brief && s.vpnIntranet && s.vpnIntranet.status!=='disabled'){
+  const labels={'configured':'配置已应用，内网服务未验证','runtime-mismatch':'运行配置与内网设置不一致','waiting-for-verge':'等待 Clash Verge','sync-failed':'配置同步或核验失败'};
+  lines.push('内网：'+(labels[s.vpnIntranet.status]||'待核验')+'。可运行 proxy doctor <域名>');
+ }
  if(!brief)lines.push('后台管理：'+(s.manager.running?'运行中':'未运行')+'；事件模式：'+s.eventMode,'旧 GUI/常驻进程不会被修改环境；必要时重新启动该 App。');return lines.join('\n');}
 async function feature(kind,args){const action=args[0]||'status';if(!['on','off','status'].includes(action))throw Error('Use on|off|status');
  if(action!=='status'){const settings=c.settings();settings[kind==='recovery'?'recoveryEnabled':'learningEnabled']=action==='on';c.write('settings.json',settings);}
  const state=c.read('runtime.json'),requestedEnabled=c.settings()[kind==='recovery'?'recoveryEnabled':'learningEnabled'],unavailable=kind==='learning'&&state?.capabilities?.learning===false;
  return {feature:kind,followingApp:state?.clientName||null,enabled:requestedEnabled&&!unavailable,requestedEnabled,reason:unavailable?'native-app-managed-configuration':null,worker:state?.workers?.[kind]||null,report:workerReport(state,kind)};}
 async function main(argv){const args=[...argv],command=args.shift()||'on';
- if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
+ if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
  if(command==='setup'){if(args.some(x=>!['--rollback','--fresh','--dry-run'].includes(x))||args.includes('--rollback')&&args.length!==1)throw Error('Use setup [--fresh] [--dry-run] or setup --rollback');return args.includes('--rollback')?require('./proxy-install.cjs').rollback():require('./proxy-install.cjs').setup({dryRun:args.includes('--dry-run'),fresh:args.includes('--fresh')});}
  if(command==='check'&&args.includes('--gui'))return require('./proxy-gui.cjs').probe();
  if(command==='uninstall')return require('./proxy-install.cjs').uninstall();
+ if(command==='doctor' && args.some(arg=>arg!=='--json')){
+  const targets=args.filter(arg=>arg!=='--json');
+  if(targets.length!==1)throw Error('Use proxy doctor <host or HTTP(S) origin> [--json]');
+  const doctor=require('./intranet-doctor.cjs');
+  const report=await doctor.run(targets[0]);
+  return args.includes('--json')?report:doctor.format(report);
+ }
  if(command==='status'||command==='doctor'){const s=await status();return args.includes('--json')?s:summary(s,args.includes('--brief'));}
  if(command==='env'){
   const state=args.includes('--cached')?c.read('runtime.json',{phase:'not-running'}):await c.discover();

@@ -79,12 +79,14 @@ test('opt-in VPN zones synchronize independently of host sources and retire clea
     assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test', '+.corp.example.test', '+.ingress.example.test']);
     const lanDomains = Array.from(config['rule-providers']['smart-routing-lan-domain'].payload);
     assert.deepEqual(lanDomains.filter(name => name.includes('example.test')), ['+.corp.example.test']);
-    assert.equal(bypass(), 'localhost,corp.example.test,.corp.example.test');
+    assert.equal(bypass(), 'localhost');
+    assert.equal(context.variables(state,{noProxy:['localhost','.corp.example.test']}).NO_PROXY,
+      'localhost,.corp.example.test');
     assert.deepEqual(vpn.bypassNames({'app.corp.example.test': '10.20.30.40'}, new Map(), ['corp.example.test', '.corp.example.test']), []);
     await vpn.synchronize(state, undefined, router, zones);
     assert.equal(applyCount, 1);
     await assert.rejects(vpn.synchronize(state, undefined, router, {domains: ['github.com']}), /protected/);
-    assert.equal(bypass(), 'localhost,corp.example.test,.corp.example.test');
+    assert.equal(bypass(), 'localhost');
     await vpn.synchronize(state, undefined, router, {});
     assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test']);
     assert.equal(bypass(), 'localhost');
@@ -104,4 +106,36 @@ test('protected names and conflicting or public mappings are rejected', () => {
   } finally {
     fs.rmSync(root, {recursive: true, force: true});
   }
+});
+
+test('recheck live rules on reload even when applied settings are unchanged', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-live-'));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  const state = {phase:'ready', generation:'client-a', selection:{client:'verge',root}};
+  const settings = path.join(root, 'smart-routing-state','settings.json');
+  fs.mkdirSync(path.dirname(settings));
+  const zones = {domains:['corp.example.test'],dnsOnly:[]};
+  fs.writeFileSync(settings,JSON.stringify({vpnZones:zones}));
+  const config = engine.apply({rules:['MATCH,main'],proxies:[{name:'main',type:'ss'}]}, {vpnZones:zones});
+  let live=true, reads=0, clock=0;
+  const provider='smart-routing-lan-domain';
+  const router={load:()=>({config}),controller:()=>async(method,route)=>{
+    assert.equal(method,'GET'); reads++;
+    const rules=config.rules.map(rule=>{
+      const [,payload,proxy]=rule.split(',');return {type:'RuleSet',payload,proxy};
+    });
+    return route==='/rules' ? {rules:live?rules:[]} :
+      {providers:{[provider]:{ruleCount:5}}};
+  }};
+  const inspect=vpn.runtimeInspector(router,()=>clock);
+  const sync=await vpn.synchronize(state,undefined,router,zones);
+  assert.equal((await inspect(state,sync,1)).serviceVerified,false);
+  assert.equal((await inspect(state,sync,1)).status,'configured');
+  assert.equal(reads,2);
+  live=false;
+  assert.equal((await inspect(state,sync,2)).status,'runtime-mismatch');
+  live=true; clock=300001;
+  assert.equal((await inspect(state,sync,2)).status,'configured');
+  config.dns['fake-ip-filter']=[];
+  assert.equal((await inspect(state,sync,3)).status,'runtime-mismatch');
 });
