@@ -34,6 +34,7 @@ var SmartRouting = (function () {
     if (!exists) throw new Error("Main proxy selector is missing: " + target);
     return target;
   }
+  function zonePattern(domain) { return domain.charAt(0) === "." ? domain : "+." + domain; }
   function apply(config, settings) {
     settings = settings || {};
     if (!Array.isArray(config.rules)) throw new Error("A rule-based subscription is required");
@@ -79,8 +80,8 @@ var SmartRouting = (function () {
     var vpnNames = Object.keys(vpnHosts);
     var zones = settings.vpnZones || {};
     function suffixPattern(domain) { return "+." + domain; }
-    var directZones = (zones.domains || []).map(suffixPattern);
-    var exclusions = vpnNames.concat(directZones, (zones.dnsOnly || []).map(suffixPattern));
+    var directZones = (zones.domains || []).map(zonePattern);
+    var exclusions = vpnNames.concat(directZones, (zones.dnsOnly || []).map(zonePattern));
     if (exclusions.length) {
       config.dns = config.dns || {};
       if (config.dns["fake-ip-filter-mode"] && config.dns["fake-ip-filter-mode"] !== "blacklist")
@@ -115,5 +116,5 @@ var SmartRouting = (function () {
     config.mode = "rule";
     return config;
   }
-  return {apply: apply, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
+  return {apply: apply, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
 })();

@@ -23,5 +23,13 @@ test('public CLI edits only the requested zone list and preserves invalid or bus
  assert.equal(run('remove','dns.example.test','--dns-only').status,0);
  assert.equal(run('remove','corp.example.test').status,0);
  assert.deepEqual(JSON.parse(fs.readFileSync(file)),{...base,vpnIntranetZones:{domains:[],dnsOnly:[]}});
+ assert.equal(run('add','corp.example.test').status,0);
+ assert.equal(run('add','.Corp.Example.Test.').status,0);
+ assert.equal(run('remove','corp.example.test').status,0);
+ assert.deepEqual(JSON.parse(fs.readFileSync(file)).vpnIntranetZones.domains,['.corp.example.test']);
+ assert.equal(run('add','.example.test','--dns-only').status,0);
+ assert.deepEqual(JSON.parse(fs.readFileSync(file)).vpnIntranetZones.dnsOnly,['.example.test']);
+ for(const invalid of ['.github.com','..example.test','.127.0.0.1','.com'])
+   assert.notEqual(run('add',invalid).status,0,invalid);
  fs.writeFileSync(file,'{invalid');assert.notEqual(run('add','corp.example.test').status,0);assert.equal(fs.readFileSync(file,'utf8'),'{invalid');
 });

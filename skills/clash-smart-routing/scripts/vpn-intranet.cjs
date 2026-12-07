@@ -100,10 +100,11 @@ function desiredZones(value = {}) {
   function normalize(list = []) {
     if (!Array.isArray(list) || list.length > 64) throw Error('Invalid VPN intranet zone list');
     return [...new Set(list.map(entry => {
-      const domain = hostname(entry);
+      const childrenOnly = typeof entry === 'string' && entry.startsWith('.');
+      const domain = hostname(childrenOnly ? entry.slice(1) : entry);
       if (protectedDomains.some(protectedDomain => protectedDomain.endsWith('.' + domain)))
         throw Error('VPN intranet zone overlaps a protected hostname');
-      return domain;
+      return childrenOnly ? '.' + domain : domain;
     }))].sort();
   }
   return {domains: normalize(value.domains), dnsOnly: normalize(value.dnsOnly)};
@@ -137,7 +138,7 @@ function prepareCandidate(config, desired, previous = {}, subscription = {}, zon
   const subscriptionFilters = subscription.dns?.['fake-ip-filter'];
   if (Array.isArray(filters)) config.dns['fake-ip-filter'] = filters.filter(name =>
     !previous.filters?.includes(name) || (Array.isArray(subscriptionFilters) && subscriptionFilters.includes(name)));
-  const suffixes = [...(zones.domains ?? []), ...(zones.dnsOnly ?? [])].map(domain => '+.' + domain);
+  const suffixes = [...(zones.domains ?? []), ...(zones.dnsOnly ?? [])].map(engine.zonePattern);
   return {
     hosts: Object.fromEntries(Object.entries(desired).filter(([name]) => !Object.hasOwn(config.hosts ?? {}, name))),
     filters: [...new Set([...Object.keys(desired), ...suffixes])].filter(name => !config.dns?.['fake-ip-filter']?.includes(name))
@@ -181,7 +182,7 @@ function runtimeInspector(router, now = Date.now) {
     const ctx = router.load(state.selection.root);
     const {vpnHosts = {}, vpnZones = {}} = appliedSettings(state);
     const hosts = Object.keys(vpnHosts);
-    const suffixes = list => (list ?? []).map(s => '+.' + s);
+    const suffixes = list => (list ?? []).map(engine.zonePattern);
     const domains = hosts.concat(suffixes(vpnZones.domains));
     const needFilters = domains.concat(suffixes(vpnZones.dnsOnly));
     const provider = engine.prefix + 'lan-domain';

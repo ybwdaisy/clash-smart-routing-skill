@@ -72,11 +72,11 @@ test('opt-in VPN zones synchronize independently of host sources and retire clea
       fs.writeFileSync(settings, JSON.stringify(args));
       applyCount++;
     }};
-    const zones = {domains: ['Corp.Example.Test.'], dnsOnly: ['ingress.example.test']};
+    const zones = {domains: ['Corp.Example.Test.'], dnsOnly: ['.ingress.example.test']};
     const bypass = () => context.variables(state, {noProxy: ['localhost']}).NO_PROXY;
     assert.deepEqual(await vpn.synchronize(state, undefined, router), {status: 'disabled'});
     await vpn.synchronize(state, undefined, router, zones);
-    assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test', '+.corp.example.test', '+.ingress.example.test']);
+    assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test', '+.corp.example.test', '.ingress.example.test']);
     const lanDomains = Array.from(config['rule-providers']['smart-routing-lan-domain'].payload);
     assert.deepEqual(lanDomains.filter(name => name.includes('example.test')), ['+.corp.example.test']);
     assert.equal(bypass(), 'localhost');
@@ -87,6 +87,9 @@ test('opt-in VPN zones synchronize independently of host sources and retire clea
     assert.equal(applyCount, 1);
     await assert.rejects(vpn.synchronize(state, undefined, router, {domains: ['github.com']}), /protected/);
     assert.equal(bypass(), 'localhost');
+    await vpn.synchronize(state, undefined, router, {domains:['.corp.example.test']});
+    assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test','.corp.example.test']);
+    assert.deepEqual(Array.from(config['rule-providers']['smart-routing-lan-domain'].payload).filter(n=>n.includes('example.test')),['.corp.example.test']);
     await vpn.synchronize(state, undefined, router, {});
     assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test']);
     assert.equal(bypass(), 'localhost');
@@ -114,7 +117,7 @@ test('recheck live rules on reload even when applied settings are unchanged', as
   const state = {phase:'ready', generation:'client-a', selection:{client:'verge',root}};
   const settings = path.join(root, 'smart-routing-state','settings.json');
   fs.mkdirSync(path.dirname(settings));
-  const zones = {domains:['corp.example.test'],dnsOnly:[]};
+  const zones = {domains:['.corp.example.test'],dnsOnly:[]};
   fs.writeFileSync(settings,JSON.stringify({vpnZones:zones}));
   const config = engine.apply({rules:['MATCH,main'],proxies:[{name:'main',type:'ss'}]}, {vpnZones:zones});
   let live=true, reads=0, clock=0;

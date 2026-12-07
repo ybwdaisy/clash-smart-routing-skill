@@ -41,7 +41,7 @@ test('Verge DNS suffix with split upstreams and a real service behind the local 
   service.listen(0,'127.0.0.1');await once(service,'listening');t.after(()=>service.close());
   const host='git.corp.example.test';
   const zone='corp.example.test';
-  const overlay=engine.apply({rules:['MATCH,main'],proxies:[{type:'ss',name:'main'}]}, {vpnZones:{domains:[zone]}});
+  const overlay=engine.apply({rules:['MATCH,main'],proxies:[{type:'ss',name:'main'}]}, {vpnZones:{domains:[zone,'.branch.example.test']}});
   for(const scoped of [false,true]){
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'proxy-split-dns-'));
     t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -51,7 +51,7 @@ test('Verge DNS suffix with split upstreams and a real service behind the local 
     const cfg={'mixed-port':port,'rule-providers':{[provider]:overlay['rule-providers'][provider]},
       rules:['RULE-SET,'+provider+',DIRECT','MATCH,REJECT'],tun:{enable:false},
       dns:{...overlay.dns,enable:true,listen:listener,'enhanced-mode':'fake-ip','fake-ip-range':'198.18.0.1/16',
-        nameserver:[outside],...(scoped?{'nameserver-policy':{['+.'+zone]:corp}}:{})}};
+        nameserver:[outside],...(scoped?{'nameserver-policy':{['+.'+zone]:corp,'+.branch.example.test':corp}}:{})}};
     const file=path.join(root,'config.json');fs.writeFileSync(file,JSON.stringify(cfg));
     const child=cp.spawn(core,['-d',root,'-f',file],{stdio:'ignore'});
     const done=once(child,'exit');
@@ -66,13 +66,22 @@ test('Verge DNS suffix with split upstreams and a real service behind the local 
       const result=await resolveAt(host,listener);
       if(!scoped){assert.equal(result.status,'NXDOMAIN');continue;}
       assert.deepEqual(result.addresses,['127.0.0.1']);
-      const authority=host+':'+service.address().port;
-      const status=await new Promise((resolve,reject)=>{
-        const req=http.request({host:'127.0.0.1',port,method:'HEAD',path:'http://'+authority+'/',headers:{host:authority}},
-          res=>{res.resume();resolve(res.statusCode)});
-        req.setTimeout(3000,()=>req.destroy(Error('local proxy timeout')));req.on('error',reject);req.end();
-      });
-      assert.equal(status,204);
+      async function request(name) {
+        const authority=name+':'+service.address().port;
+        return new Promise((resolve,reject)=>{
+          const req=http.request({host:'127.0.0.1',port,method:'HEAD',path:'http://'+authority+'/',headers:{host:authority}},
+            res=>{res.resume();resolve(res.statusCode)});
+          req.setTimeout(3000,()=>req.destroy(Error('local proxy timeout')));req.on('error',reject);req.end();
+        });
+      }
+      for(const name of [zone,host,'git.branch.example.test','api.git.branch.example.test','v1.api.git.branch.example.test']){
+        assert.deepEqual((await resolveAt(name,listener)).addresses,['127.0.0.1'],name);
+        assert.equal(await request(name),204,name);
+      }
+      for(const name of ['branch.example.test','otherbranch.example.test']){
+        assert.match((await resolveAt(name,listener)).addresses[0],/^198\.18\./,name);
+        assert.notEqual(await request(name).catch(()=>null),204,name);
+      }
     }finally{child.kill('SIGTERM');await done;}
   }
 });

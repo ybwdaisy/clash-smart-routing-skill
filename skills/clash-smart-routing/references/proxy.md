@@ -102,8 +102,11 @@ proxy doctor http://git.example.com
 | 填入的后缀 | 根域 `example.com` | `git.example.com` | `api.dev.example.com` | `otherexample.com` |
 |---|---|---|---|---|
 | `example.com` | 匹配 | 匹配 | 匹配，更深层也匹配 | 不匹配 |
+| `.example.com` | 不匹配 | 匹配 | 匹配，更深层也匹配 | 不匹配 |
 
-这里填纯域名即可。Skill 会为 Clash 生成 `+.example.com`，将匹配域名排除出 Fake-IP，并在 Clash 内使用 `DIRECT`。这两个 JSON 后缀字段不接受 `*.example.com`。直接编写 Mihomo 域名集合或 Fake-IP 过滤规则时，原生 `*.example.com` 只匹配一层，`.example.com` 匹配各级子域，`+.example.com` 同时包含根域和各级子域。[Mihomo 域名通配符](https://wiki.metacubex.one/handbook/syntax/#域名通配符)
+如果已有根域规则，先添加前导点规则，再移除旧项（例如 `proxy intranet remove example.com`）。两个条目共存时根域仍匹配。升级 Skill 后先按安装章节手动运行一次 `proxy setup`，让后台管理器载入新版校验。
+
+对纯域名，Skill 会为 Clash 生成 `+.example.com`，将匹配域名排除出 Fake-IP，并在 Clash 内使用 `DIRECT`。这两个 JSON 后缀字段不接受 `*.example.com`。直接编写 Mihomo 域名集合或 Fake-IP 过滤规则时，原生 `*.example.com` 只匹配一层，`.example.com` 匹配各级子域，`+.example.com` 同时包含根域和各级子域。[Mihomo 域名通配符](https://wiki.metacubex.one/handbook/syntax/#域名通配符)
 
 `--dns-only` 沿用已有连接策略。两类后缀都不会自动扩大 `NO_PROXY`。
 
