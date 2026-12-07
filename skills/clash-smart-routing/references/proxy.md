@@ -88,15 +88,16 @@ proxy check --gui
 
 ## 内网域名后缀（Verge/Rev）
 
-在本机 `~/.config/proxy/settings.json` 中**合并**下面的字段，保留已有配置。把示例换成公司实际后缀。普通安装可省略整项。
+日常使用直接运行 `proxy intranet`。把示例换成公司的实际后缀：
 
-```json
-{
-  "vpnIntranetZones": {
-    "domains": ["example.com"]
-  }
-}
+```sh
+proxy intranet add example.com
+proxy intranet list
+proxy status
+proxy doctor http://git.example.com
 ```
+
+`add` 保存本机设置，已安装的 Verge/Rev 后台会自动同步；无需重新执行 setup。`list` 显示已保存的两类后缀，应用结果见 `proxy status`。撤销单项用 `proxy intranet remove example.com`。若 CNAME 目标只需真实解析，用 `proxy intranet add private-ingress.example.test --dns-only`，移除时同样加 `--dns-only`。命令沿用 `~/.config/proxy/settings.json` 的 `vpnIntranetZones.domains` 和 `dnsOnly` 字段，可与已有设置一起使用。
 
 | 填入的后缀 | 根域 `example.com` | `git.example.com` | `api.dev.example.com` | `otherexample.com` |
 |---|---|---|---|---|
@@ -104,9 +105,9 @@ proxy check --gui
 
 这里填纯域名即可。Skill 会为 Clash 生成 `+.example.com`，将匹配域名排除出 Fake-IP，并在 Clash 内使用 `DIRECT`。这两个 JSON 后缀字段不接受 `*.example.com`。直接编写 Mihomo 域名集合或 Fake-IP 过滤规则时，原生 `*.example.com` 只匹配一层，`.example.com` 匹配各级子域，`+.example.com` 同时包含根域和各级子域。[Mihomo 域名通配符](https://wiki.metacubex.one/handbook/syntax/#域名通配符)
 
-若 CNAME 指向另一个仅需真实 DNS 答案的后缀，可在同一对象中增加 `"dnsOnly": ["private-ingress.example.test"]`。它沿用已有连接策略。这两个字段都不会自动扩大 `NO_PROXY`。
+`--dns-only` 沿用已有连接策略。两类后缀都不会自动扩大 `NO_PROXY`。
 
-保存后，后台在启动、配置变化及每五分钟复核一次本地配置和规则元数据。运行 `proxy status --json` 查看 `vpnIntranet.status`。`configured` 表示已核对配置和运行规则，需要再测具体服务；`runtime-mismatch` 表示发现配置或规则不一致；`sync-failed` 表示同步或核验失败。仅撤销后缀规则时，把 `vpnIntranetZones` 设为 `{}`，等待同步并再测同一个域名。
+保存后，后台在启动、配置变化及每五分钟复核一次本地配置和规则元数据。运行 `proxy status --json` 查看 `vpnIntranet.status`。`configured` 表示已核对配置和运行规则，需要再测具体服务；`runtime-mismatch` 表示发现配置或规则不一致；`sync-failed` 表示同步或核验失败。增删完成后，等待同步并再测同一个实际域名。
 
 <a id="vpn-intranet-sources"></a>
 

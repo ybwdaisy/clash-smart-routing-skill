@@ -18,11 +18,34 @@ function summary(s,brief=false){const lines=['当前客户端：'+(s.clientName|
  }
  if(!brief)lines.push('后台管理：'+(s.manager.running?'运行中':'未运行')+'；事件模式：'+s.eventMode,'旧 GUI/常驻进程不会被修改环境；必要时重新启动该 App。');return lines.join('\n');}
 async function feature(kind,args){const action=args[0]||'status';if(!['on','off','status'].includes(action))throw Error('Use on|off|status');
- if(action!=='status'){const settings=c.settings();settings[kind==='recovery'?'recoveryEnabled':'learningEnabled']=action==='on';c.write('settings.json',settings);}
+ if(action!=='status'){c.editSettings(settings=>{settings[kind==='recovery'?'recoveryEnabled':'learningEnabled']=action==='on';});}
  const state=c.read('runtime.json'),requestedEnabled=c.settings()[kind==='recovery'?'recoveryEnabled':'learningEnabled'],unavailable=kind==='learning'&&state?.capabilities?.learning===false;
  return {feature:kind,followingApp:state?.clientName||null,enabled:requestedEnabled&&!unavailable,requestedEnabled,reason:unavailable?'native-app-managed-configuration':null,worker:state?.workers?.[kind]||null,report:workerReport(state,kind)};}
+function intranet(args){
+ const {desiredZones}=require('./vpn-intranet.cjs');
+ const [action='list',...rest]=args;
+ if(action==='list' && rest.length===0){
+  const zones=desiredZones(c.readSettingsForEdit().vpnIntranetZones);
+  return ['内网直连后缀：'+(zones.domains.join(', ')||'（无）'),'仅真实 DNS 后缀：'+(zones.dnsOnly.join(', ')||'（无）')].join('\n');
+ }
+ const [input,option]=rest;
+ if(!['add','remove'].includes(action)||!input||rest.length>2||(option!==undefined&&option!=='--dns-only'))
+  throw Error('用法：proxy intranet list | proxy intranet add/remove <域名后缀> [--dns-only]');
+ const field=option==='--dns-only'?'dnsOnly':'domains';
+ const [domain]=desiredZones({[field]:[input]})[field];
+ return c.editSettings(settings=>{
+  const zones=desiredZones(settings.vpnIntranetZones);
+  const names=zones[field];
+  if(action==='add' && names.includes(domain))return domain+' 已在列表中';
+  if(action==='remove' && !names.includes(domain))return domain+' 未在列表中';
+  const next=action==='add'?[...names,domain]:names.filter(name=>name!==domain);
+  settings.vpnIntranetZones={...settings.vpnIntranetZones,[field]:desiredZones({[field]:next})[field]};
+  return (action==='add'?'已添加 ':'已移除 ')+domain+'。Verge/Rev 后台同步结果见 proxy status。';
+ });
+}
 async function main(argv){const args=[...argv],command=args.shift()||'on';
- if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
+ if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|intranet|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy intranet list | add/remove <suffix> [--dns-only]\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
+ if(command==='intranet')return intranet(args);
  if(command==='setup'){if(args.some(x=>!['--rollback','--fresh','--dry-run'].includes(x))||args.includes('--rollback')&&args.length!==1)throw Error('Use setup [--fresh] [--dry-run] or setup --rollback');return args.includes('--rollback')?require('./proxy-install.cjs').rollback():require('./proxy-install.cjs').setup({dryRun:args.includes('--dry-run'),fresh:args.includes('--fresh')});}
  if(command==='check'&&args.includes('--gui'))return require('./proxy-gui.cjs').probe();
  if(command==='uninstall')return require('./proxy-install.cjs').uninstall();

@@ -1,0 +1,27 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {spawnSync}=require('node:child_process');
+test('public CLI edits only the requested zone list and preserves invalid or busy settings',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'intranet-cli-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const file=path.join(home,'settings.json');
+ const run=(...args)=>spawnSync(process.execPath,[path.resolve(__dirname,'../skills/clash-smart-routing/scripts/proxy-cli.cjs'),'intranet',...args],{env:{...process.env,PROXY_HOME:home},encoding:'utf8'});
+ assert.match(run('list').stdout,/（无）/);assert(!fs.existsSync(file));
+ const base={other:{keep:1},noProxy:['manual.test'],vpnIntranetZones:{dnsOnly:['dns.example.test']}};
+ fs.writeFileSync(file,JSON.stringify(base));
+ assert.equal(run('add','Corp.Example.Test.').status,0);
+ const saved=fs.readFileSync(file,'utf8');
+ assert.deepEqual(JSON.parse(saved),{...base,vpnIntranetZones:{...base.vpnIntranetZones,domains:['corp.example.test']}});
+ assert.match(run('add','corp.example.test').stdout,/已在/);
+ assert.match(run('list').stdout,/corp.example.test/);
+ assert.notEqual(run('add','*.example.test').status,0);
+ assert.notEqual(run('add','github.com').status,0);
+ assert.equal(fs.readFileSync(file,'utf8'),saved);
+ fs.writeFileSync(path.join(home,'settings-edit.lock'),String(process.pid));
+ assert.notEqual(run('remove','corp.example.test').status,0);assert.equal(fs.readFileSync(file,'utf8'),saved);
+ fs.unlinkSync(path.join(home,'settings-edit.lock'));
+ assert.equal(run('remove','dns.example.test','--dns-only').status,0);
+ assert.equal(run('remove','corp.example.test').status,0);
+ assert.deepEqual(JSON.parse(fs.readFileSync(file)),{...base,vpnIntranetZones:{domains:[],dnsOnly:[]}});
+ fs.writeFileSync(file,'{invalid');assert.notEqual(run('add','corp.example.test').status,0);assert.equal(fs.readFileSync(file,'utf8'),'{invalid');
+});
