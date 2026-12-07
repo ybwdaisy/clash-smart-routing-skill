@@ -73,7 +73,7 @@ async function run(){
    const config=context.settings();
    if(config.noProxyHostsFile)addWatch(path.dirname(config.noProxyHostsFile),name=>name===path.basename(config.noProxyHostsFile));
    if(Date.now()>=vpnRetryAfter){
-    try{vpnStatus=await vpn.synchronize(state,config.vpnIntranetSources,router)}
+    try{vpnStatus=await vpn.synchronize(state,config.vpnIntranetSources,router,config.vpnIntranetZones)}
     catch{vpnStatus={status:'sync-failed'};vpnRetryAfter=Date.now()+60000}
    }
    const values=context.variables(state,config),encoded=JSON.stringify(values);let environment=context.read('runtime.json')?.launchd||null;

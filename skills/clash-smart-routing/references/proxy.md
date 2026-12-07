@@ -90,6 +90,24 @@ Validate shell on/off, App/port following with distinct native ports, native GUI
 
 See the repository [TUN/OpenVPN guide](https://github.com/ybwdaisy/clash-smart-routing-skill#tun-模式与-openvpn--公司内网共存) for example exclusions and address selection. These values are device-specific: inspect the actual VPN endpoint and pushed routes; never copy another user's gateway or internal subnets. `proxy status` reports live TUN state but does not automatically create or maintain VPN route exclusions. Preserve the subscription and existing exclusions; configure persistent client overrides, then verify both physical gateway and VPN routes.
 
+## VPN intranet zones
+
+On macOS Clash Verge/Rev, optionally add the domain suffixes already resolved by your DNS to your private `~/.config/proxy/settings.json`. Set this up during initialization or make the same edit later. Ordinary setup runs without any zone settings.
+
+```json
+{
+  "vpnIntranetZones": {
+    "domains": ["corp.example.test"],
+    "dnsOnly": ["private-ingress.example.test"]
+  }
+}
+```
+
+- `domains` uses real DNS answers, adds Clash DIRECT rules, and publishes `NO_PROXY` for the suffix and its subdomains. Include a suffix only when the OS can resolve it and the network already routes its private addresses through the VPN. If a name under that suffix has a Clash-only host mapping from an exact source, the manager withholds the automatic suffix bypass unless the system hosts mapping agrees.
+- `dnsOnly` uses real DNS answers for separate CNAME target zones. Those suffixes keep their normal connection rules and proxy environment. Use the narrowest suffix that covers the verified CNAME targets. No addresses are pinned by this setting.
+
+The manager uses the existing validated, backed-up reload path and publishes the bypass after the configuration is applied. A failed update retains the previous applied settings. Set `vpnIntranetZones` to `{}` to remove its managed filters and rules. A VPN still needs routes to the real addresses, and DNS names known only to an internal resolver still need that resolver. For an exact hostname without usable DNS, use the sources below.
+
 ## VPN intranet sources
 
 On macOS Clash Verge/Rev, add `vpnIntranetSources` to your private `~/.config/proxy/settings.json`. Choose a source for which the VPN already routes the ingress address outside Clash TUN.

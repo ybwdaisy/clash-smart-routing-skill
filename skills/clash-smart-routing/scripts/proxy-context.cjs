@@ -29,13 +29,15 @@ function hostsAddresses(file){
 function hostsNames(file){return [...hostsAddresses(file).keys()];}
 function variables(context,config=settings(),systemHostsFile='/etc/hosts'){
  if(context.phase!=='ready')return Object.fromEntries(KEYS.map(k=>[k,null]));
- const vpn=require('./vpn-intranet.cjs'), applied=vpn.appliedHosts(context);
+ const vpn=require('./vpn-intranet.cjs'), applied=vpn.appliedSettings(context);
+ const hosts=applied.vpnHosts??{};
  const configured=hostsAddresses(config.noProxyHostsFile);
- let aliases=[...configured.keys()];
- if(Object.keys(applied).length){
+ const zones=applied.vpnZones?.domains??[];
+ let aliases=[...configured.keys(),...zones.flatMap(domain=>[domain,'.'+domain])];
+ if(Object.keys(hosts).length){
   let system;
   try{system=config.noProxyHostsFile===systemHostsFile?configured:hostsAddresses(systemHostsFile)}catch{system=new Map()}
-  aliases=vpn.bypassNames(applied,system,aliases);
+  aliases=vpn.bypassNames(hosts,system,aliases);
  }
  const http='http://127.0.0.1:'+context.ports.http,socks=context.ports.socks?'socks5h://127.0.0.1:'+context.ports.socks:null,bypass=noProxy([...config.noProxy,...aliases]);
  return {http_proxy:http,https_proxy:http,all_proxy:socks,no_proxy:bypass,HTTP_PROXY:http,HTTPS_PROXY:http,ALL_PROXY:socks,NO_PROXY:bypass};

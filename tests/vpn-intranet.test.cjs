@@ -58,6 +58,41 @@ test('non-FRP and FRP sources share one transactional routing and environment fl
   }
 });
 
+test('opt-in VPN zones synchronize independently of host sources and retire cleanly', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-intranet-zones-'));
+  try {
+    const state = {phase: 'ready', selection: {client: 'verge', root}, ports: {http: 17890}};
+    const settings = path.join(root, 'smart-routing-state', 'settings.json');
+    fs.mkdirSync(path.dirname(settings));
+    let config = {rules: ['MATCH,existing'], proxies: [{name: 'existing', type: 'ss'}], dns: {'fake-ip-filter': ['manual.example.test']}};
+    let ownership, applyCount = 0;
+    const router = {load: () => ({}), controller: () => {}, apply: async (_, __, args) => {
+      ownership = vpn.prepareCandidate(config, args.vpnHosts, ownership, {}, args.vpnZones);
+      config = engine.apply(config, args);
+      fs.writeFileSync(settings, JSON.stringify(args));
+      applyCount++;
+    }};
+    const zones = {domains: ['Corp.Example.Test.'], dnsOnly: ['ingress.example.test']};
+    const bypass = () => context.variables(state, {noProxy: ['localhost']}).NO_PROXY;
+    assert.deepEqual(await vpn.synchronize(state, undefined, router), {status: 'disabled'});
+    await vpn.synchronize(state, undefined, router, zones);
+    assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test', '+.corp.example.test', '+.ingress.example.test']);
+    const lanDomains = Array.from(config['rule-providers']['smart-routing-lan-domain'].payload);
+    assert.deepEqual(lanDomains.filter(name => name.includes('example.test')), ['+.corp.example.test']);
+    assert.equal(bypass(), 'localhost,corp.example.test,.corp.example.test');
+    assert.deepEqual(vpn.bypassNames({'app.corp.example.test': '10.20.30.40'}, new Map(), ['corp.example.test', '.corp.example.test']), []);
+    await vpn.synchronize(state, undefined, router, zones);
+    assert.equal(applyCount, 1);
+    await assert.rejects(vpn.synchronize(state, undefined, router, {domains: ['github.com']}), /protected/);
+    assert.equal(bypass(), 'localhost,corp.example.test,.corp.example.test');
+    await vpn.synchronize(state, undefined, router, {});
+    assert.deepEqual(config.dns['fake-ip-filter'], ['manual.example.test']);
+    assert.equal(bypass(), 'localhost');
+  } finally {
+    fs.rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('protected names and conflicting or public mappings are rejected', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-intranet-'));
   try {

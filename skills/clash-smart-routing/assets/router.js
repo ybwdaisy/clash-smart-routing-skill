@@ -77,21 +77,28 @@ var SmartRouting = (function () {
       throw new Error("intranetDomains must be domain names without rule syntax");
     var vpnHosts = settings.vpnHosts || {};
     var vpnNames = Object.keys(vpnHosts);
-    if (vpnNames.length) {
-      config.hosts = config.hosts || {};
+    var zones = settings.vpnZones || {};
+    function suffixPattern(domain) { return "+." + domain; }
+    var directZones = (zones.domains || []).map(suffixPattern);
+    var exclusions = vpnNames.concat(directZones, (zones.dnsOnly || []).map(suffixPattern));
+    if (exclusions.length) {
       config.dns = config.dns || {};
-      if (config.dns["use-hosts"] === false || (config.dns["fake-ip-filter-mode"] && config.dns["fake-ip-filter-mode"] !== "blacklist"))
-        throw new Error("VPN intranet mappings require use-hosts and a blacklist Fake-IP filter");
-      var filters = config.dns["fake-ip-filter"] || [];
-      config.dns["fake-ip-filter"] = filters.slice();
+      if (config.dns["fake-ip-filter-mode"] && config.dns["fake-ip-filter-mode"] !== "blacklist")
+        throw new Error("VPN intranet exclusions require a blacklist Fake-IP filter");
+      var filters = (config.dns["fake-ip-filter"] || []).slice();
+      exclusions.forEach(function (entry) { if (filters.indexOf(entry) < 0) filters.push(entry); });
+      config.dns["fake-ip-filter"] = filters;
+    }
+    if (vpnNames.length) {
+      if (config.dns["use-hosts"] === false) throw new Error("VPN intranet mappings require use-hosts");
+      config.hosts = config.hosts || {};
       vpnNames.forEach(function (name) {
         if (Object.prototype.hasOwnProperty.call(config.hosts, name) && config.hosts[name] !== vpnHosts[name])
           throw new Error("VPN intranet mapping conflicts with an existing Clash host");
         config.hosts[name] = vpnHosts[name];
-        if (filters.indexOf(name) < 0) config.dns["fake-ip-filter"].push(name);
       });
     }
-    providers[PREFIX + "lan-domain"] = {type: "inline", behavior: "domain", payload: ["+.localhost", "+.local", "+.lan", "+.internal"].concat(intranet.map(function (d) { return "+." + d; }), vpnNames)};
+    providers[PREFIX + "lan-domain"] = {type: "inline", behavior: "domain", payload: ["+.localhost", "+.local", "+.lan", "+.internal"].concat(intranet.map(suffixPattern), vpnNames, directZones)};
     if (settings.monitorEnabled) providers[PREFIX + "learned"] = {
       type: "file", behavior: "classical", format: "yaml", path: "./smart-routing-state/learned.yaml"
     };

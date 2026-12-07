@@ -85,12 +85,28 @@ function desiredHosts(sources = []) {
   return Object.fromEntries([...hosts].sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function appliedHosts(state) {
+function appliedSettings(state) {
   if (state.phase !== 'ready' || state.selection?.client !== 'verge' || !state.selection.root) return {};
   try {
     const file = path.join(state.selection.root, 'smart-routing-state', 'settings.json');
-    return JSON.parse(fs.readFileSync(file, 'utf8')).vpnHosts ?? {};
+    return JSON.parse(fs.readFileSync(file, 'utf8')) ?? {};
   } catch { return {}; }
+}
+
+function desiredZones(value = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !['domains', 'dnsOnly'].includes(key)))
+    throw Error('vpnIntranetZones must contain only domains and dnsOnly arrays');
+  function normalize(list = []) {
+    if (!Array.isArray(list) || list.length > 64) throw Error('Invalid VPN intranet zone list');
+    return [...new Set(list.map(entry => {
+      const domain = hostname(entry);
+      if (protectedDomains.some(protectedDomain => protectedDomain.endsWith('.' + domain)))
+        throw Error('VPN intranet zone overlaps a protected hostname');
+      return domain;
+    }))].sort();
+  }
+  return {domains: normalize(value.domains), dnsOnly: normalize(value.dnsOnly)};
 }
 
 function bypassNames(applied, systemHosts, configuredNames) {
@@ -109,10 +125,10 @@ function bypassNames(applied, systemHosts, configuredNames) {
       for (let i = 0; i < labels.length; i++) blocked.add(labels.slice(i).join('.'));
     }
   }
-  return [...aliases].filter(name => !blocked.has(name));
+  return [...aliases].filter(name => !blocked.has(name.replace(/^\./, '')));
 }
 
-function prepareCandidate(config, desired, previous = {}, subscription = {}) {
+function prepareCandidate(config, desired, previous = {}, subscription = {}, zones = {}) {
   // Remove only values the previous application added. Preserve existing user mappings.
   for (const [name, address] of Object.entries(previous.hosts ?? {})) {
     if (config.hosts?.[name] === address && subscription.hosts?.[name] !== address) delete config.hosts[name];
@@ -121,24 +137,29 @@ function prepareCandidate(config, desired, previous = {}, subscription = {}) {
   const subscriptionFilters = subscription.dns?.['fake-ip-filter'];
   if (Array.isArray(filters)) config.dns['fake-ip-filter'] = filters.filter(name =>
     !previous.filters?.includes(name) || (Array.isArray(subscriptionFilters) && subscriptionFilters.includes(name)));
+  const suffixes = [...(zones.domains ?? []), ...(zones.dnsOnly ?? [])].map(domain => '+.' + domain);
   return {
     hosts: Object.fromEntries(Object.entries(desired).filter(([name]) => !Object.hasOwn(config.hosts ?? {}, name))),
-    filters: Object.keys(desired).filter(name => !config.dns?.['fake-ip-filter']?.includes(name))
+    filters: [...new Set([...Object.keys(desired), ...suffixes])].filter(name => !config.dns?.['fake-ip-filter']?.includes(name))
   };
 }
 
-async function synchronize(state, sources, router) {
-  const current = appliedHosts(state);
-  if (sources === undefined) {
-    const entries = Object.keys(current).length;
-    return entries ? {status: 'sync-failed', entries} : {status: 'disabled'};
-  }
+async function synchronize(state, sources, router, zones) {
+  const applied = appliedSettings(state);
+  const current = applied.vpnHosts ?? {};
+  const appliedZones = applied.vpnZones ?? desiredZones();
+  const entries = Object.keys(current).length;
+  const hasZones = appliedZones.domains.length > 0 || appliedZones.dnsOnly.length > 0;
+  if ((sources === undefined && entries) || (zones === undefined && hasZones)) return {status: 'sync-failed', entries};
+  if (sources === undefined && zones === undefined) return {status: 'disabled'};
   if (state.phase !== 'ready' || state.selection?.client !== 'verge') return {status: 'waiting-for-verge'};
   const desired = desiredHosts(sources);
-  if (JSON.stringify(desired) === JSON.stringify(current)) return {status: 'ready', entries: Object.keys(current).length};
+  const nextZones = desiredZones(zones);
+  if (JSON.stringify(desired) === JSON.stringify(current) && JSON.stringify(nextZones) === JSON.stringify(appliedZones))
+    return {status: 'ready', entries};
   const ctx = router.load(state.selection.root);
-  await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired});
+  await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones});
   return {status: 'ready', entries: Object.keys(desired).length};
 }
 
-module.exports = {desiredHosts, appliedHosts, bypassNames, prepareCandidate, synchronize};
+module.exports = {desiredHosts, desiredZones, appliedSettings, bypassNames, prepareCandidate, synchronize};
