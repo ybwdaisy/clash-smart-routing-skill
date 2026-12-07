@@ -1,13 +1,13 @@
 {
   "format": 1,
-  "sourceCommit": "424ac186c556e4e1498bbfdfae37d8ed8db22547",
+  "sourceCommit": "f6bd9dc54c61f0575648dc3532b99bfd417365b9",
   "updateURL": "https://raw.githubusercontent.com/ybwdaisy/clash-smart-routing-skill/main/shadowrocket/smart-routing.conf",
-  "outputSha256": "44f4adf310e9dda93e054f31adcbed50125c36e15910f4cc9ec2c14824370bae",
+  "outputSha256": "63bf90898dbab5fcd2aae3fde559a412b5265bd03ff6cac16227496b68873183",
   "baseSha256": "f26d0ef8144ba0a4955eb63951ab127719c7c0257d3c70a3f8949fc8e8ed97df",
   "sources": {
     "ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.list",
-      "sha256": "f242da3a3dcfa6a6dd1e572beaff91f065b784a033114fb438e54d10f3647084"
+      "sha256": "d0eb9f67bf1c0e33ce330c1908ad25c2ab1b66e082e3bd44736e839326754813"
     },
     "apple-ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-intelligence.list",
@@ -15,7 +15,7 @@
     },
     "github": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github.list",
-      "sha256": "5f6d75da3af88d1993916e943c65e19b0ddec5e934b83509d118b71a7e336192"
+      "sha256": "df4830f1c82e3e5bfef499d48a9540e948bdb83235f1c3fd311780691bfd7fc0"
     },
     "private": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.list",
