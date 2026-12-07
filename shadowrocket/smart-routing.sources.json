@@ -1,8 +1,8 @@
 {
   "format": 1,
-  "sourceCommit": "f6bd9dc54c61f0575648dc3532b99bfd417365b9",
+  "sourceCommit": "f1d4bde29d0a4f035229cf1ba8d7fd7d6eb9e33a",
   "updateURL": "https://raw.githubusercontent.com/ybwdaisy/clash-smart-routing-skill/main/shadowrocket/smart-routing.conf",
-  "outputSha256": "63bf90898dbab5fcd2aae3fde559a412b5265bd03ff6cac16227496b68873183",
+  "outputSha256": "bf9babe3cd8b28a3a7abb09a7559516a35c8c7584968210e4d5b32d3f8daf436",
   "baseSha256": "f26d0ef8144ba0a4955eb63951ab127719c7c0257d3c70a3f8949fc8e8ed97df",
   "sources": {
     "ai": {
