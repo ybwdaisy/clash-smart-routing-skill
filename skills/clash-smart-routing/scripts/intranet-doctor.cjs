@@ -20,8 +20,8 @@ function targetURL(input) {
   return url;
 }
 
-async function command(file, args) {
-  try { return (await exec(file, args, {timeout: 5500, maxBuffer: 256 * 1024, env: context.cleanEnv()})).stdout; }
+async function command(file, args, timeout = 5500) {
+  try { return (await exec(file, args, {timeout, maxBuffer: 256 * 1024, env: context.cleanEnv()})).stdout; }
   catch { return null; }
 }
 function answer(addresses, empty = 'no-answer') {
@@ -76,12 +76,39 @@ async function upstreamDNS(api, host) {
 async function service(url, port) {
   const proxy = port ? ['--noproxy', '', '--proxy', 'http://127.0.0.1:' + port] : ['--noproxy', '*'];
   const output = await command('/usr/bin/curl', ['-q', '--head', '--silent', '--output', '/dev/null',
-    '--max-time', '4', '--connect-timeout', '2', '--write-out', '%{http_code}', ...proxy, '--', url.href]);
-  const http = Number(output) || null;
+    '--max-time', '7', '--connect-timeout', '3', '--write-out', '%{http_code} %{remote_ip}', ...proxy, '--', url.href], 8000);
+  const [code, peer] = (output || '').trim().split(/\s+/);
+  const http = Number(code) || null;
   // An unauthenticated response (including 401/403/405) can establish reachability.
   // A plain HTTP proxy may itself generate errors, so do not certify those responses.
   return {reachable: http !== null && http !== 407 && http < 500 &&
-    !(port && url.protocol === 'http:' && http >= 400), http};
+    !(port && url.protocol === 'http:' && http >= 400), http, peer: net.isIP(peer || '') ? peer : null};
+}
+
+// Only recommend bypass when every system answer and the actual successful
+// connection use the verified OpenVPN path. Other utun devices may be Clash or Tailscale.
+async function openVPNBypass(report, cmd) {
+  const {tun, systemDNS, routes, direct, proxy} = report;
+  if (report.phase !== 'ready' || report.clientType !== 'verge' || !tun?.enabled || !tun.device || !direct.reachable || proxy.reachable ||
+      !systemDNS.addresses.includes(direct.peer)) return null;
+  const route = routes.find(row => row.ip === direct.peer);
+  if (!route || !/^utun\d+$/.test(route.interface) || route.interface === tun.device) return null;
+  if (!systemDNS.addresses.every(ip => routes.some(row =>
+    row.ip === ip && row.private && row.interface === route.interface))) return null;
+  const services = await cmd('/usr/sbin/scutil', ['--nc', 'list']);
+  for (const line of (services || '').split('\n')) {
+    const service = line.match(/^\s*\*?\s*\(Connected\)\s+([0-9a-f-]{36})\s+VPN\s+\(org\.openvpn\.client\.app\)/i);
+    if (!service) continue;
+    const status = await cmd('/usr/sbin/scutil', ['--nc', 'status', service[1]]);
+    if (!status?.startsWith('Connected\n') || status.match(/^\s*InterfaceName\s*:\s*(utun\d+)\s*$/m)?.[1] !== route.interface) continue;
+    const host = new URL(report.target).hostname;
+    const system = await cmd('/usr/sbin/scutil', ['--proxy']);
+    const exceptions = system?.match(/ExceptionsList\s*:\s*<array>\s*\{([^}]*)\}/)?.[1] || '';
+    const matched = [...exceptions.matchAll(/^\s*\d+\s*:\s*(\S+)\s*$/gm)].map(m => m[1].toLowerCase())
+      .find(entry => entry === host || (entry.startsWith('*.') && host.endsWith(entry.slice(1))));
+    return {host, interface: route.interface, systemException: matched || null};
+  }
+  return null;
 }
 
 function conclusion(r) {
@@ -89,6 +116,11 @@ function conclusion(r) {
   if (r.proxy.reachable && !r.direct.reachable)
     return '本地代理路径可达。保留经 Clash 的访问路径，检查 NO_PROXY 和系统代理绕过项。';
   if (r.direct.reachable && r.proxy.reachable) return '两条访问路径都收到了服务响应，无需调整分流。';
+  if (r.openVPNBypass)
+    return '已确认系统直连经 OpenVPN 可达，显式本地代理失败。' +
+      (r.openVPNBypass.systemException ? '系统已有匹配的绕过项 ' + r.openVPNBypass.systemException + '，请在浏览器核验实际页面。' :
+        '请在 Verge 中保留现有系统代理绕过项，追加该主机后用浏览器复测。') +
+      ' 使用代理环境变量的程序可运行 proxy intranet bypass add ' + r.target;
   if (r.routes.some(x => x.viaClash && x.private))
     return '内网地址的系统路由指向当前 Clash TUN。核对实际 VPN 路由和对应的 TUN 排除项。';
   if (r.clashDNS.fake && r.systemDNS.addresses.some(ip => !r.fakeIPs.includes(ip)))
@@ -126,9 +158,10 @@ async function run(input, deps = {}) {
     const iface = text?.match(/^\s*interface:\s*(\S+)/m)?.[1] || null;
     return {ip, interface:iface, private:contains(privateRanges,ip), viaClash:!!iface && state.tun?.enabled === true && iface === state.tun.device};
   }));
-  const result = {target:url.origin, client:state.clientName || state.selection?.client || null, phase:state.phase,
+  const result = {target:url.origin, clientType:state.selection?.client || null, client:state.clientName || state.selection?.client || null, phase:state.phase,
     tun:state.tun ?? null, systemDNS, clashDNS:{...clashDNS,fake:clashDNS.addresses.some(ip => fakeIPs.includes(ip))},
     upstreamDNS:upstream, scopedDNS, routes, fakeIPs, direct, proxy};
+  result.openVPNBypass = await openVPNBypass(result, cmd);
   return {...result, conclusion:conclusion(result)};
 }
 function format(r) {
