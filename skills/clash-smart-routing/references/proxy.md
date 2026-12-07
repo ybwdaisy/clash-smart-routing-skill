@@ -1,119 +1,118 @@
-# macOS all-in-one proxy
+# macOS 上使用 proxy
 
-Use this reference for terminal/GUI proxy integration, automatic App following, or upgrading an old `clash-net` installation. Public command: **proxy**. Skill/repository names stay unchanged. Node.js 18+, zsh, and one configured Clash Verge/Rev or FlClash App are required. The separately paired native Clash App uses the [native VPN adapter](clash-app.md), with explicit VPN permission and no file-based learning. Native events and GUI verification use the system Swift compiler when available; without it the manager reports `timer-fallback` and remains functional.
+日常使用只需记住三个命令。运行 `proxy` 开启当前终端代理，`proxy status` 看当前客户端、端口和 TUN 状态，`proxy doctor <域名>` 排查某个内网服务。手机端请看 [Shadowrocket 指南](shadowrocket.md)。
 
-## Installation and update
+<a id="pr7-mac"></a>
 
-Install or update the complete skill and its locked npm dependencies in a stable directory. Set `skill_dir` to the directory containing `SKILL.md`. The example below starts at the repository root with one supported App running and its subscription imported.
+## 在另一台 Mac 验证 PR #7
+
+准备 Git、Node.js 18+ 和 npm。连接这台 Mac 平时使用的公司 VPN，只开一个已经导入订阅的 Clash 客户端。如果问题发生在 TUN 开启时，保持该状态。公司域名后缀自动同步适用于 macOS Clash Verge/Rev。
+
+**1. 取出 PR 版本。** 下面使用一个新的试用目录。整段在同一个终端执行。已有这个试用目录时，从 `cd` 那一行开始。这样可保留原来的仓库、终端命令和后台服务。
 
 ```sh
-skill_dir="$PWD/skills/clash-smart-routing"
+git clone https://github.com/ybwdaisy/clash-smart-routing-skill.git "$HOME/clash-smart-routing-pr7" &&
+cd "$HOME/clash-smart-routing-pr7" &&
+git fetch origin refs/pull/7/head &&
+git switch --detach FETCH_HEAD &&
+npm --prefix skills/clash-smart-routing ci --ignore-scripts --no-audit --no-fund
+```
+
+**2. 确认版本并测试实际地址。** 将最后一行的示例换成你平时在浏览器打开的服务来源地址。只写域名会测试 HTTPS 443；HTTP 或非标准端口请带上协议和端口。地址只包含主机和可选端口。
+
+```sh
+git rev-parse --short HEAD
+cli="$PWD/skills/clash-smart-routing/scripts/proxy-cli.cjs"
+node "$cli" help
+node "$cli" status
+node "$cli" doctor http://git.corp.example.test
+```
+
+提交号应与 PR 顶部最新提交一致，帮助中应出现 `proxy doctor <host or HTTP(S) origin>`。这里直接运行试用目录里的 CLI，即使原来有同名命令也能准确测试新版。以上步骤验证诊断功能和当前网络；它们不会安装后台服务或应用新的域名规则。
+
+**3. 核对结果。** 先看输出中的客户端和目标地址，再看最后两行的访问结果和结论。用浏览器打开同一地址核验业务页面。若要进一步验证域名规则生效，需先按下节安装本版，再按[内网域名设置](#vpn-intranet-zones)配置自己的后缀，重新运行同一条诊断，并在 Clash 连接面板核对该请求命中 `DIRECT`。外网用 `proxy check` 做对照。
+
+<a id="installation-and-update"></a>
+<a id="install"></a>
+
+## 安装或更新日常使用的 proxy
+
+已在用的 Mac 可先完成上面的独立诊断，再决定是否升级。普通升级使用 `setup`。只有明确要备份并清理旧 DNS、分流和终端配置时才使用 [全新重建](proxy-fresh.md)。
+
+安装器写入 zsh 入口和一个用户 LaunchAgent。当前版本复制到 `~/.local/bin/proxy` 的启动器默认从 `${CODEX_HOME:-$HOME/.codex}/skills/clash-smart-routing` 加载 CLI。请让这个位置指向本次要使用的完整 Skill，以便终端与后台运行同一版。
+
+- **已有 Skill**：用原来的安装方式更新该目录，或更新它已经指向的仓库。试用 PR 时，先核对该目录与试用版的差异；需要保留旧安装时，继续用上面的独立 CLI 验证。
+- **首次安装且该目录尚不存在**：在准备长期保留的仓库根目录执行下面这段，将 Skill 链接到启动器的默认位置。目录已存在时先核对其来源。
+
+```sh
+skills_root="${CODEX_HOME:-$HOME/.codex}/skills"
+mkdir -p "$skills_root"
+if [ ! -e "$skills_root/clash-smart-routing" ] && [ ! -L "$skills_root/clash-smart-routing" ]; then
+  ln -s "$PWD/skills/clash-smart-routing" "$skills_root/clash-smart-routing"
+fi
+```
+
+从安装位置预览、应用、验证。保留仓库和 Node.js 路径，以便后台服务后续启动。
+
+```sh
+skill_dir="${CODEX_HOME:-$HOME/.codex}/skills/clash-smart-routing"
 npm --prefix "$skill_dir" ci --ignore-scripts --no-audit --no-fund
+node "$skill_dir/scripts/proxy-cli.cjs" help
 node "$skill_dir/scripts/proxy-cli.cjs" setup --dry-run
 node "$skill_dir/scripts/proxy-cli.cjs" setup
 source ~/.config/zsh/proxy.zsh
+proxy help
 proxy status
 proxy check
 proxy check --gui
 ```
 
-`setup` validates or installs the routing overlay for the current client, enables its native system-proxy switch if necessary, preserves existing no_proxy entries, installs a small zsh loader and one user LaunchAgent, and retires the two old automatic follower services plus the managed `clash-net` executable. It refuses unrelated command/loader/service collisions. For Verge/FlClash it does not enable TUN, change native ports, or create a relay. Native Clash requires its explicitly authorized VPN; configure any user-requested shared port through its native listener override before connecting. Discovery continues to read the actual listener ports. Configure each additional client's overlay once with `proxy config apply` (FlClash: `--activate`); afterward normal App switches need no binding commands. For a new subscription, use `proxy config verify` and apply only if missing/stale.
+`setup` 会核对分流规则，按需启用客户端系统代理、接入当前用户的终端与新 GUI 进程，迁移本工具原有的后台服务。过程可能重新加载配置或重启客户端。私人备份在 `~/.config/proxy/`；安装失败时独立守护会尝试恢复并验证。GUI 探测依赖系统 Swift 工具；显示跳过时还需实际用 GUI 应用验证。Verge/FlClash 沿用客户端端口和 TUN 设置。原生 Clash 需要先完成 [VPN 授权和控制接口配对](clash-app.md)。
 
-An independent temporary LaunchAgent protects setup. Its private journal saves affected files, file modes, prior services and launchd variables. Failure/deadline quits FlClash and restores Clash Verge, or the original client if Verge is unavailable. Setup commits only after actual public-route and, when the native helper is available, GUI probes pass. Fallback also verifies controller/public reachability and records the outcome locally. This cannot guarantee recovery from OS shutdown or an unavailable subscription. File restoration uses compare-and-swap: later user edits are reported instead of overwritten. Routing overlay backups/rollback remain client-specific.
+## 看懂内网诊断
 
-Re-run setup after updating skill files. Existing terminals need the source command once for the old function to be replaced. Fresh terminals load it automatically. Backups and generated state remain under `~/.config/proxy` (0700/0600), never in Git.
+`proxy doctor` 单独运行会显示状态。带实际域名时，它比较 macOS 系统 DNS、Clash 本地 DNS 监听、Clash 上游 DNS 和匹配的系统分域 DNS，读取返回地址的路由，并对服务发起两次限时 HTTP HEAD 请求。一次绕过显式代理，一次经过当前本地代理。两条路径都遵循 macOS 路由，开启 TUN 时尤其要看目标 IP 的出口网卡。工具不携带登录凭据或跟随重定向。
 
-## 全新重建
-
-旧配置全部弃用时，使用 `proxy setup --fresh`；已有同名旧命令时先用明确的 `node .../proxy-cli.cjs setup --fresh` 入口。支持 macOS Clash Verge/Rev。先读[清理范围、备份与回退](proxy-fresh.md)，预览用 `--fresh --dry-run`，普通升级仍用 setup。
-
-See [automatic recovery](node-recovery.md#自动检测与恢复macos) for the worker's process/log conditions. `proxy check` and `proxy recover` can be run on demand. Verify login/API/streaming behavior in the user's actual AI service.
-
-## Commands
-
-| Command | Behavior |
+| 看到什么 | 下一步 |
 |---|---|
-| `proxy` / `proxy on` | Enable automatic proxy environment in this terminal using freshly verified ports |
-| `proxy off` | Sticky opt-out in this terminal, including child shells, until `proxy on`; GUI and other terminals continue |
-| `proxy status` / `proxy doctor --json` | Current App, native ports, live TUN enabled/disabled/unknown and device, shell/system/launchd state, event mode, worker reports |
-| `proxy check` | Check current ChatGPT public connectivity and route, no node change |
-| `proxy check --gui` | Launch a fresh native URLSession process in GUI launchd domain; verify inherited variables and system-proxy/native-VPN request |
-| `proxy recover` / `proxy plan` / `proxy rollback` | Existing automatic-group recovery, measurement preview, node rollback |
-| `proxy auto on\|off\|status` | Toggle/report recovery worker without stopping environment integration |
-| `proxy monitor on\|off\|status` | Toggle/report bounded routing-learning worker |
-| `proxy config discover\|active\|plan\|apply\|verify\|rollback` | Existing routing overlay operations |
-| `proxy audit` | Read-only current-traffic diagnosis |
-| `proxy env --json` | Fresh verified proxy variables for another tool |
-| `proxy exec -- command args...` | Run one child with fresh variables, no parent-shell change |
-| `proxy export shadowrocket ...` | Existing private phone-config export |
-| `proxy setup --rollback` | Restore last integration transaction and recover Clash Verge |
-| `proxy uninstall` | Stop integration and restore original shell/services/environment where still owned |
+| 两条路径都有可用响应 | 在实际应用打开同一服务。要确认省流，再看 Clash 面板中这条连接的策略。 |
+| 经本地代理可达，绕过显式代理失败 | 保留经 Clash 的路径，检查终端的 `NO_PROXY` 和 macOS 系统代理绕过列表。 |
+| 系统有真实地址，Clash DNS 返回 Fake-IP，目标服务同时失败 | 核对该域名是否落在已配置的内网后缀，并检查 Fake-IP 排除是否在运行配置生效。 |
+| 分域 DNS 能解析，Clash 返回 `NXDOMAIN` | 检查该后缀的 `nameserver-policy` 是否使用了已验证的公司 DNS。仅排除 Fake-IP 仍需上游能回答查询。 |
+| 真实内网 IP 的路由指向当前 Clash TUN | 按本机 VPN 实际下发的路由核对 TUN 排除项。两个接口都叫 `utun` 时用完整设备名区分。 |
+| `unavailable`、无响应、证据不足 | 某些客户端没有开放本地 DNS 监听。先核对 VPN、服务协议和端口，再结合其余 DNS 与路由结果判断。 |
 
-Bare `proxy` enables the terminal; recovery is explicitly `proxy recover`.
+需要结构化结果时运行 `proxy doctor http://git.corp.example.test --json`。报告含本机 DNS 和路由信息，分享前可隐去公司域名和 IP。HTTP 响应证明服务在该路径有响应，登录权限仍需在业务应用核验。
 
-## Low consumption and following
+<a id="vpn-intranet-zones"></a>
 
-Clash Verge/Rev can move its kernel into the privileged system service when TUN is enabled. Discovery verifies the registered root helper, its root-owned kernel child, and the current UID's explicit control socket before preferring it over a stale user-mode socket. Listener ownership uses OS PID evidence; when macOS hides root sockets, a bounded loopback HEAD request must appear with the same source/destination ports in the authenticated core's connection table. This check creates no Internet traffic. Never accept an arbitrary process merely named `verge-mihomo` or a listening port alone. Test this path with `node --test scripts/test-proxy-service.cjs`.
+## 内网域名后缀（Verge/Rev）
 
-TUN state comes from the live controller `/configs`, not a saved YAML or the existence of an `utun` interface (which could belong to OpenVPN). An unavailable value is unknown, not disabled. The status display does not enable TUN, alter VPN routes, or prove VPN coexistence; those require separate authorization and route/DNS verification. A starting client retains its identified App name and reports the concrete readiness error.
-
-
-One persistent manager owns environment publication and both workers. A native NSWorkspace helper listens for App launch/termination; filesystem events track relevant settings/config changes. Events debounce 250ms. A 15-second fallback catches missed events. During a newly started App's readiness window only, polling accelerates to 250ms for at most 15 seconds. Bundle IDs are cached by Info.plist mtime. Unchanged shell/environment values are not rewritten; launchd ownership is audited once per minute. Health and learning requests remain once per minute with existing cooldowns and budgets, not every discovery tick.
-
-Selection requires exactly one recognized App and matching bundle ID/config directory. Native Clash also counts its packet-tunnel extension after GUI exit; disconnect that VPN before switching clients. Live controller ports must have listeners owned by that App. Both Apps or neither App pauses workers and clears managed environment values; no client is guessed from a shared port or stale core. Native Apps own their system-proxy switch; if closing a client leaves stale OS proxy state, status exposes the mismatch rather than overwriting unrelated network settings. Quit the old App completely before opening the other; the manager does not launch/quit Apps during routine following.
-
-Shell prompt/preexec hooks read the small shared env file without spawning discovery commands. Preexec tests the cached local port; if closed it discovers fresh state before running the command. `proxy on` always discovers fresh state. Manager operations strip inherited proxy variables to avoid stale-proxy loops.
-
-HTTP/HTTPS and SOCKS ports are read separately from the active controller. Both uppercase and lowercase `http_proxy`, `https_proxy`, `all_proxy`, `no_proxy` are synchronized. launchd writes are limited to these eight names and preserve a private baseline; unexpected manual changes cause an ownership conflict instead of overwrite.
-
-## Dynamic hosts bypass
-
-When the user requests direct access to local hosts mappings, merge `"noProxyHostsFile": "/etc/hosts"` into `~/.config/proxy/settings.json`, preserving its other settings and manual `noProxy` entries. The option is disabled when absent or empty. The source file is read only; no Gas Mask profile or system hosts file is edited. Use the active `/etc/hosts` rather than a saved Gas Mask profile so profile switches follow the system's current mappings.
-
-Each refresh reads valid IPv4/IPv6 records and their aliases, ignores comments and invalid records, normalizes names to lowercase, removes trailing dots, and deduplicates them with the manual list. All active mappings qualify, including public IP mappings. Derived names are not saved into `noProxy`: removing or commenting out a record removes its bypass unless it is also manually configured. A missing source file contributes no derived entries.
-
-The existing manager watches the source's parent directory so atomic replacements, direct edits, deletion and recreation trigger a refresh. Events use the existing 250ms debounce and 15-second fallback check. No new daemon or per-command file scan is added. The manager republishes both `no_proxy` and `NO_PROXY` to the shared shell environment and owned launchd environment. Existing terminal hooks load the update before subsequent commands; `proxy on` forces a fresh read. Existing GUI processes retain their inherited environment, and macOS system-proxy exclusions are unchanged.
-
-After installing changed manager code, restart the existing manager through its normal update flow once. Later hosts edits require no restart or manually maintained hostname list. Verify ordinary curl without `--noproxy` reaches a hosts-mapped destination directly, and an unrelated public destination still uses the proxy. Test edits and atomic replacement using temporary hosts fixtures; do not change real hosts just to exercise the watcher or commit private mappings.
-
-## Boundaries and evidence
-
-For an explicitly requested client test with a bounded return to Verge, use the [independent cutover guard](client-switch.md). Its 30-second budget spans target startup and verified recovery, preserves inherited compatibility ports, and never installs itself from an ordinary skill update. Import/file synchronization does not restart the manager or the current App. Generic setup file-transaction timing is separate from this client-test window.
-
-System proxy covers Apps that honor macOS settings; launchctl environment affects **new processes only**. Existing GUI processes may need a restart and their own settings may override system proxy. Do not claim every App/all traffic is captured without TUN, or that an already running AI client process has inherited new variables. Never restart user Apps just to refresh environment without task authorization.
-
-Preserve main selector → existing automatic group → fixed node. Manual main-selector changes pause recovery; Hong Kong is excluded only from recovery candidates. AI follows the main selector. Keep original subscriptions untouched and do not add an independent AI strategy.
-
-Validate shell on/off, App/port following with distinct native ports, native GUI probe, protected failure fallback, bounded routing probes, original subscription hashes and service reports. Use small public HEAD/robots requests; no paid APIs or large downloads. A successful public endpoint does not prove authenticated operation in the user’s AI tool or measured quota savings.
-
-## TUN and company VPN coexistence
-
-See the repository [TUN/OpenVPN guide](https://github.com/ybwdaisy/clash-smart-routing-skill#tun-模式与-openvpn--公司内网共存) for example exclusions and address selection. These values are device-specific: inspect the actual VPN endpoint and pushed routes; never copy another user's gateway or internal subnets. `proxy status` reports live TUN state but does not automatically create or maintain VPN route exclusions. Preserve the subscription and existing exclusions; configure persistent client overrides, then verify both physical gateway and VPN routes.
-
-## VPN intranet zones
-
-On macOS Clash Verge/Rev, optionally add the domain suffixes already resolved by your DNS to your private `~/.config/proxy/settings.json`. Set this up during initialization or make the same edit later. Ordinary setup runs without any zone settings.
+在本机 `~/.config/proxy/settings.json` 中**合并**下面的字段，保留已有配置。把示例换成公司实际后缀。普通安装可省略整项。
 
 ```json
 {
   "vpnIntranetZones": {
-    "domains": ["corp.example.test"],
-    "dnsOnly": ["private-ingress.example.test"]
+    "domains": ["example.com"]
   }
 }
 ```
 
-- `domains` excludes the suffix from Fake-IP and routes matching names DIRECT inside Clash. Adding a zone publishes no automatic suffix-wide `NO_PROXY`. Existing explicit bypass settings and verified exact-host bypasses still apply.
-- `dnsOnly` excludes a suffix (for example a CNAME target zone) from Fake-IP and leaves routing to existing rules.
-- A filter uses the existing DNS upstream. For a split-DNS zone, check the scoped company resolver before configuring a local `nameserver-policy` for just that suffix. Real destination IPs must also have a working VPN route.
+| 填入的后缀 | 根域 `example.com` | `git.example.com` | `api.dev.example.com` | `otherexample.com` |
+|---|---|---|---|---|
+| `example.com` | 匹配 | 匹配 | 匹配，更深层也匹配 | 不匹配 |
 
-Run `proxy doctor <host>` on demand; a bare host tests HTTPS on 443. Use an origin such as `proxy doctor http://git.corp.example.test:8080` for a different protocol or port. Add `--json` for structured output. The command compares the macOS resolver, a configured local Clash DNS listener (when exposed), the controller's upstream DNS query, and matching macOS scoped resolvers. It reads the routes for returned addresses and issues two bounded HEAD requests to the origin, directly and via the active local proxy. It sends no login credentials, follows no redirects and makes no configuration changes. A missing DNS interface is reported as unavailable. A direct request still follows OS routes including TUN; a service response establishes reachability only.
+这里填纯域名即可。Skill 会为 Clash 生成 `+.example.com`，将匹配域名排除出 Fake-IP，并在 Clash 内使用 `DIRECT`。这两个 JSON 后缀字段不接受 `*.example.com`。直接编写 Mihomo 域名集合或 Fake-IP 过滤规则时，原生 `*.example.com` 只匹配一层，`.example.com` 匹配各级子域，`+.example.com` 同时包含根域和各级子域。[Mihomo 域名通配符](https://wiki.metacubex.one/handbook/syntax/#域名通配符)
 
-On startup, observed client/config changes and a five-minute local metadata recheck the manager checks the generated filters and live rule/provider presence, without probing private services. `configured` means the overlay passed these configuration checks; service access is unverified until tested for a specific origin. `runtime-mismatch` indicates missing configuration or rules. Set `vpnIntranetZones` to `{}` to retire managed zone entries. Source or apply errors retain the last applied state.
+若 CNAME 指向另一个仅需真实 DNS 答案的后缀，可在同一对象中增加 `"dnsOnly": ["private-ingress.example.test"]`。它沿用已有连接策略。这两个字段都不会自动扩大 `NO_PROXY`。
 
-## VPN intranet sources
+保存后，后台在启动、配置变化及每五分钟复核一次本地配置和规则元数据。运行 `proxy status --json` 查看 `vpnIntranet.status`。`configured` 表示已核对配置和运行规则，需要再测具体服务；`runtime-mismatch` 表示发现配置或规则不一致；`sync-failed` 表示同步或核验失败。仅撤销后缀规则时，把 `vpnIntranetZones` 设为 `{}`，等待同步并再测同一个域名。
 
-On macOS Clash Verge/Rev, add `vpnIntranetSources` to your private `~/.config/proxy/settings.json`. Choose a source for which the VPN already routes the ingress address outside Clash TUN.
+<a id="vpn-intranet-sources"></a>
+
+## 已知私网 IP 的精确主机（Verge/Rev）
+
+仅在域名依靠本地映射、且已知正确私网入口时配置 `vpnIntranetSources`。将字段并入同一个设置文件，例如：
 
 ```json
 {
@@ -123,12 +122,41 @@ On macOS Clash Verge/Rev, add `vpnIntranetSources` to your private `~/.config/pr
 }
 ```
 
-A dedicated hosts-format file accepts private IPv4 or IPv6 ULA addresses followed by fully qualified names and optional comments, for example `10.20.30.40 dashboard.example.test`. Generate this file from the trusted inventory used by your VPN, reverse proxy, or tunnel tool. Avoid pointing this setting at a general hosts file with unrelated entries.
+专用清单每行填写私网 IP 和完整主机名，例如 `10.20.30.40 dashboard.example.test`。frpc 的私网 `serverAddr` 同时承载 HTTP/HTTPS 虚拟主机时，可选 `frpc-toml` 并填写 TOML 的绝对路径。导入器按 `start` 和 `enabled` 选择 `customDomains`；入口地址不同、有通配域名、includes 或模板时，使用精确主机清单。文件保存在本机。
 
-For FRP, use `{"type":"frpc-toml","path":"/absolute/path/to/frpc.toml"}` when the private IP in `serverAddr` also serves the HTTP/HTTPS virtual hosts. The adapter imports `customDomains` for enabled HTTP/HTTPS proxies selected by `start`. For separate ingress addresses, wildcard domains, includes or templates, supply exact hostnames and their private ingress addresses in a hosts-format inventory.
+后台为映射添加 Clash hosts、Fake-IP 排除及直连规则。只有 `/etc/hosts` 中该名称的记录全部指向预期地址时才自动加入环境绕过；手写 `noProxy` 优先。来源无效会保留最近成功的映射。撤销时设为 `"vpnIntranetSources": []`，等待同步后用原服务地址验证。
 
-The manager checks sources on its existing event and timer cycle. For each exact hostname it sets a Clash host mapping, a Fake-IP exclusion and a DIRECT rule. If only Clash knows the name, terminal and GUI apps honoring the managed proxy environment reach the local proxy first. Clash resolves the name and connects through the VPN. The manager adds the name to `NO_PROXY` only when its entries in `/etc/hosts` all match the intended private address. Explicit `noProxy` entries take precedence, so check those and any macOS system-proxy exclusions if an app bypasses Clash and fails to resolve the name.
+<a id="dynamic-hosts-bypass"></a>
 
-Missing, invalid or conflicting sources retain the last applied mappings. Check `vpnIntranet.status` in `proxy status --json` for `sync-failed`. To retire the managed entries, set `vpnIntranetSources` to `[]` and let the manager synchronize.
+## 让终端跟随 Gas Mask 或系统 hosts
 
-Verify the original URL with `proxy exec -- curl -I https://dashboard.example.test/`, substituting your hostname. Use `route -n get <ingress-ip>` to check the VPN interface. For a name known only to Clash, confirm the connection is DIRECT in the client and check a normal public proxy request as a control. Keep the source files and frpc credentials on this device.
+需要把当前 hosts 里的别名加入环境绕过时，在设置文件中合并 `"noProxyHostsFile": "/etc/hosts"`。后台监听文件替换和编辑，提取有效 IP 对应的别名（包括公网映射），与手写 `noProxy` 合并。删除映射后自动撤销派生项。现有终端在下一次命令前刷新环境，新 GUI 进程在启动时继承。该选项影响遵循环境变量的程序，macOS 系统代理另有绕过列表。
+
+<a id="commands"></a>
+
+## 常用命令
+
+| 想做什么 | 命令与作用范围 |
+|---|---|
+| 开关当前终端代理 | `proxy on`、`proxy off`。只影响当前 shell 和子进程。 |
+| 查看正在跟随的 App 和端口 | `proxy status`。同时显示 TUN、系统代理和新 GUI 进程的环境。 |
+| 核对分流规则或当前流量 | `proxy config verify`、`proxy audit`。切换订阅后先核验。 |
+| 检查外网和 GUI | `proxy check` 检查当前 ChatGPT 公共端点；`proxy check --gui` 用新 GUI 进程探测。 |
+| 临时给一个命令传递代理 | `proxy exec -- <命令>`。其他工具可以读取 `proxy env --json`。 |
+| 检查及恢复节点 | `proxy plan` 预览，`proxy recover` 执行恢复，`proxy rollback` 回退节点选择。[恢复条件和频率](node-recovery.md#自动检测与恢复macos) |
+| 管理后台功能 | `proxy auto status` 查自动恢复，`proxy monitor status` 查省流学习。对应子命令接受 `on`、`off`。 |
+| 管理规则 | `proxy config plan`、`proxy config apply`、`proxy config verify`、`proxy config rollback`。FlClash 首次启用见 [FlClash 说明](flclash.md)。 |
+| 导出手机配置 | `proxy export shadowrocket ...`，参数见 [Shadowrocket 说明](shadowrocket.md)。 |
+| 回退安装或卸载集成 | `proxy setup --rollback` 回退最近一次安装事务；`proxy uninstall` 恢复工具管理的终端、后台和环境配置，保留私有备份。 |
+
+<a id="low-consumption-and-following"></a>
+<a id="boundaries-and-evidence"></a>
+<a id="tun-and-company-vpn-coexistence"></a>
+
+## 客户端跟随、TUN 和公司 VPN
+
+同一时刻运行一个代理客户端；切换时先完全退出旧客户端，原生 Clash 还要断开其 VPN。后台按 App 身份、控制接口和监听端口归属识别当前客户端。多个客户端或都未运行时暂停跟随。AI 流量跟随主界面选中的节点，原订阅保留。托管切换和 30 秒回退是独立流程，见[客户端切换](client-switch.md)。
+
+后台通过 App / 文件事件触发检查，另有 15 秒兜底；刚启动的就绪等待最多 15 秒。终端钩子复用本地环境文件，后台每分钟核对一次自己管理的八个大小写代理变量。已运行的 GUI 程序可能需要重新启动。缺少 Swift 事件辅助程序时会显示 `timer-fallback`。
+
+TUN 状态来自运行中的控制接口。Verge 使用特权系统服务时也会核对实际内核和监听归属。若 `proxy status` 显示 `starting`，先看客户端与具体就绪错误。公司 VPN 的目标网段、网关和 DNS 依设备而异，按 [TUN 与 OpenVPN 配置说明](../../../README.md#tun-模式与-openvpn--公司内网共存)核对。复测内网用实际服务地址，复测外网用 `proxy check`，分别记录结果。

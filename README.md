@@ -4,6 +4,10 @@
 
 支持 **Clash Verge / Rev（Mihomo）**、**macOS FlClash**、**原生 macOS Clash（`com.hako.network`，试验适配）**，以及 **Shadowrocket 配置生成**。需自备节点订阅，支持不同厂商；原订阅文件保留，本地分流规则优先执行。
 
+**另一台 Mac 验证内网访问**　先连接公司 VPN，保持平时使用的代理客户端和 TUN 状态。已用新版的用户直接运行 `proxy doctor http://git.corp.example.test`，把示例换成实际服务地址。要试尚未安装的 PR 版本，按 [另一台 Mac 验证 PR #7](skills/clash-smart-routing/references/proxy.md#pr7-mac) 从独立目录运行，无须先替换已有 `proxy`。
+
+**一个域名后缀可以覆盖多层。** 在 Verge/Rev 的 `vpnIntranetZones.domains` 填 `example.com`，会同时匹配 `example.com`、`git.example.com`、`api.dev.example.com`。此设置接受纯域名，原有客户端规则继续用各自原生语法。详见 [域名匹配与内网设置](skills/clash-smart-routing/references/proxy.md#vpn-intranet-zones)。
+
 ## 交给 AI 助手配置
 
 AI 助手通过 `SKILL.md` 获取操作说明，调用本地脚本完成配置、诊断和验证。支持 Skill 的工具可加载完整的 `skills/clash-smart-routing` 目录，也可以直接从仓库读取并使用。
@@ -27,7 +31,7 @@ npm --prefix "$skill_dir" ci --ignore-scripts --no-audit --no-fund
 
 ### 电脑端：一个 `proxy` 命令（macOS）
 
-在 Clash Verge / Rev 或 FlClash 中导入订阅，只开其中一个 App。接着在上述同一终端运行；`skill_dir` 是完整 Skill 的实际绝对路径，既可指向仓库内目录，也可指向 AI 工具安装的 Skill 目录：
+在 Clash Verge / Rev 或 FlClash 中导入订阅，只开其中一个 App。正式安装前，按 [安装和更新](skills/clash-smart-routing/references/proxy.md#install) 确认命令入口指向同一份 Skill，再在同一终端运行：
 
 ```sh
 node "$skill_dir/scripts/proxy-cli.cjs" setup --dry-run
@@ -44,6 +48,7 @@ proxy check --gui
 proxy                    # 开启当前终端代理
 proxy off                # 只关闭当前终端，直到 proxy on
 proxy status             # 当前 App、端口、TUN 开关与网卡、终端/GUI/后台状态
+proxy doctor git.corp.example.test  # 换成实际域名；HTTP 服务请带 http://
 proxy recover            # 三站双轮筛选后选择节点，失败回退
 proxy auto status        # 自动恢复状态；on/off 控制开关
 proxy monitor status     # 省流学习状态；on/off 控制开关
