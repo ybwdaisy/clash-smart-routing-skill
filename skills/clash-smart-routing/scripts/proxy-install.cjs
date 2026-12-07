@@ -35,7 +35,7 @@ async function setup({dryRun=false,fresh=false,platform=process.platform}={}){
   if(fresh){
    const j=safety.read(transaction);j.fresh={root:selected.root};const runtime=r.load(selected.root).runtimeFile;j.entries.find(e=>e.file===runtime).nativeGenerated=true;safety.save(transaction,j);
    await require('./proxy-system.cjs').quit(selected);
-   const refreshed=reset.plan({root:selected.root});reset.recheck(cleanup,refreshed);cleanup=refreshed;if(cleanup.issues.length)throw Error('Fresh preflight changed after client exit');reset.apply(cleanup,transaction);
+   const refreshed=reset.plan({root:selected.root,currentGuard:transaction});reset.recheck(cleanup,refreshed);cleanup=refreshed;if(cleanup.issues.length)throw Error('Fresh preflight changed after client exit: '+cleanup.issues.join('; '));reset.apply(cleanup,transaction);
    for(const key of c.KEYS)c.launchctl('unsetenv',key);c.write('environment-owner.json',{baseline:Object.fromEntries(c.KEYS.map(k=>[k,null])),last:Object.fromEntries(c.KEYS.map(k=>[k,null]))});
    const opened=cp.spawnSync('/usr/bin/open',['-a',selected.app],{encoding:'utf8',timeout:5000});if(opened.status!==0)throw Error('Could not reopen client after fresh cleanup');
    let ready;for(let i=0;i<75;i++){ready=await c.discover();if(ready.phase==='ready'&&ready.selection.root===selected.root&&ready.systemProxy.matches)break;await pause(200)}

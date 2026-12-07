@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),crypto=require('node:crypto');
 const YAML=require('yaml'),shell=require('./proxy-clean-shell.cjs'),c=require('./proxy-context.cjs'),r=require('./clash-router.cjs');
+const safety=require('./proxy-safety.cjs');
 const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
 const IDENTITY=['mixed-port','port','socks-port','redir-port','tproxy-port','bind-address','external-controller','external-controller-unix','external-controller-pipe','external-controller-cors','secret','external-ui'];
 const EXTENSIONS=new Set(['merge','script','rules','proxies','groups']);
@@ -17,9 +18,9 @@ function agent(file){
  const script=args.find(x=>/^\//.test(x)&&/^(?:proxy(?:[-_][\w-]+)?|clash-net)(?:\.(?:cjs|js|sh|zsh))?$/.test(path.basename(x)));
  let dedicated=false;if(script&&fs.existsSync(script)&&fs.statSync(script).isFile()&&fs.statSync(script).size<512*1024){const text=fs.readFileSync(script,'utf8'),parsed=shell.clean(text),tail=args.slice(args.indexOf(script)+1),control=!tail.length||['on','off','auto','monitor','watch','recover','status','check','setup'].includes(tail[0]);dedicated=parsed.removed>0&&parsed.issues.length===0&&parsed.text.split('\n').every(line=>!line.trim()||line.trim().startsWith('#'))||control&&/^# Managed by clash-smart-routing/m.test(text);}
  const client=args.some(x=>/\.app(?:\/Contents\/MacOS\/[^\s]+)?$/.test(x));
- return {label:doc.Label,proxy:!!(known||envOnly||dedicated&&!client),suspicious:(knownLabel||!client&&/proxy|clash-net/i.test(doc.Label||''))&&!known&&!envOnly&&!dedicated,script,environmentKeys:Object.keys(doc.EnvironmentVariables||{}).filter(k=>c.KEYS.includes(k))};
+ return {label:doc.Label,proxy:!!(known||envOnly||dedicated&&!client),suspicious:(knownLabel||!client&&/proxy|clash-net/i.test(doc.Label||''))&&!known&&!envOnly&&!dedicated,script};
 }
-function plan({home=os.homedir(),root,proxyHome=c.base(),env=process.env}={}){
+function plan({home=os.homedir(),root,proxyHome=c.base(),env=process.env,currentGuard}={}){
  if(!root||!fs.existsSync(path.join(root,'profiles.yaml')))throw Error('Fresh rebuild currently supports macOS Clash Verge/Rev; FlClash retains normal setup');
  const edits=new Map(),issues=[],agents=[],visited=new Set();
  function safe(file){const parent=path.dirname(file);if(!path.resolve(file).startsWith(path.resolve(home)+path.sep)&&!path.resolve(file).startsWith(path.resolve(root)+path.sep))throw Error('Cleanup path is outside this user/client');if(fs.existsSync(file)&&(fs.lstatSync(file).isSymbolicLink()||!fs.lstatSync(file).isFile()))throw Error('Cleanup requires a regular file: '+file);if(fs.existsSync(parent)&&fs.realpathSync(parent)!==path.resolve(parent))throw Error('Cleanup parent is symlinked: '+parent);}
@@ -38,7 +39,28 @@ function plan({home=os.homedir(),root,proxyHome=c.base(),env=process.env}={}){
  }
  if(queue.length)issues.push('Shell source inventory exceeded 48 files');
  for(const dir of new Set([path.join(home,'.local/bin'),path.join(home,'bin'),path.join(home,'.bin'),...(env.PATH||'').split(path.delimiter).filter(x=>x.startsWith(home+path.sep)&&!x.includes('/skills/'))]))for(const name of ['proxy','clash-net']){const file=path.join(dir,name);if(fs.existsSync(file))edit(file,null,'old-command')}
- const launch=path.join(home,'Library/LaunchAgents');if(fs.existsSync(launch))for(const name of fs.readdirSync(launch).filter(x=>x.endsWith('.plist'))){const file=path.join(launch,name);let a;try{a=agent(file)}catch{if(/proxy|clash-net/i.test(name))issues.push('Unrecognized proxy LaunchAgent: '+file);continue}if(a.environmentKeys.length&&!a.proxy)issues.push('Mixed-purpose LaunchAgent sets proxy environment: '+file);if(a.suspicious)issues.push('Unrecognized proxy LaunchAgent: '+file);if(a.proxy){if(!a.label||!/^[\w.-]+$/.test(a.label))throw Error('Unsafe LaunchAgent label');if(agents.some(x=>x.label===a.label))issues.push('Duplicate proxy service label: '+a.label);agents.push({file,label:a.label});edit(file,null,'old-service');if(a.script&&a.script.startsWith(home+path.sep)&&!a.script.includes('/skills/')&&fs.existsSync(a.script))edit(a.script,null,'old-service-script')}}
+ const launch=path.join(home,'Library/LaunchAgents');
+ const guardFile=currentGuard && path.join(launch,safety.guardLabel(currentGuard)+'.plist');
+ if(currentGuard){
+  if(path.dirname(currentGuard)!==path.join(proxyHome,'backups') || !fs.existsSync(guardFile) ||
+     !fs.lstatSync(guardFile).isFile() || fs.readFileSync(guardFile,'utf8')!==safety.guardPlist(currentGuard)){
+   throw Error('Current rollback guard is missing or changed during shutdown');
+  }
+ }
+ if(fs.existsSync(launch))for(const name of fs.readdirSync(launch).filter(x=>x.endsWith('.plist'))){
+  const file=path.join(launch,name);
+  if(file===guardFile)continue;
+  let a;
+  try{a=agent(file)}catch{if(/proxy|clash-net/i.test(name))issues.push('Unrecognized proxy LaunchAgent: '+file);continue}
+  // EnvironmentVariables belong to this job and its children. They do not set the user launchd environment.
+  if(a.suspicious)issues.push('Unrecognized proxy LaunchAgent: '+file);
+  if(!a.proxy)continue;
+  if(!a.label||!/^[\w.-]+$/.test(a.label))throw Error('Unsafe LaunchAgent label');
+  if(agents.some(x=>x.label===a.label))issues.push('Duplicate proxy service label: '+a.label);
+  agents.push({file,label:a.label});
+  edit(file,null,'old-service');
+  if(a.script&&a.script.startsWith(home+path.sep)&&!a.script.includes('/skills/')&&fs.existsSync(a.script))edit(a.script,null,'old-service-script');
+ }
  const registry=YAML.parse(fs.readFileSync(path.join(root,'profiles.yaml'),'utf8'));
  if(!Array.isArray(registry.items)||!registry.items.some(x=>x.uid===registry.current&&['remote','local'].includes(x.type)))throw Error('Unsupported active subscription registry');
  const profileDir=path.join(root,'profiles'),subscriptions=[];
@@ -46,7 +68,7 @@ function plan({home=os.homedir(),root,proxyHome=c.base(),env=process.env}={}){
  if(subscriptions.some(x=>edits.has(x.file)))throw Error('An extension aliases a subscription file');
  const coreFile=path.join(root,'config.yaml');if(!fs.existsSync(coreFile))throw Error('Native core config.yaml is missing');edit(coreFile,YAML.stringify(nativeCore(YAML.parse(fs.readFileSync(coreFile,'utf8')))),'native-core');
  const preferences=path.join(root,'verge.yaml'),doc=YAML.parseDocument(fs.readFileSync(preferences,'utf8'));
- for(const [k,v]of Object.entries({enable_builtin_enhanced:true,enable_tun_mode:false,enable_system_proxy:true,enable_proxy_guard:false,proxy_auto_config:false,enable_dns_settings:false,profile_dns_settings:null,startup_script:null,use_default_bypass:true,system_proxy_bypass:null,proxy_host:'127.0.0.1'}))doc.set(k,v);
+ for(const [k,v]of Object.entries({enable_builtin_enhanced:true,enable_tun_mode:false,enable_system_proxy:true,enable_proxy_guard:false,proxy_auto_config:false,enable_dns_settings:false,profile_dns_settings:{},startup_script:null,use_default_bypass:true,system_proxy_bypass:null,proxy_host:'127.0.0.1'}))doc.set(k,v);
  edit(preferences,String(doc),'native-proxy');if(fs.existsSync(path.join(root,'dns_config.yaml')))edit(path.join(root,'dns_config.yaml'),'{}\n','old-dns-override');
  for(const name of ['state.json','settings.json','verification.json','learned.yaml']){const file=path.join(root,'smart-routing-state',name);if(fs.existsSync(file))edit(file,null,'old-routing-state')}
  const settings=path.join(proxyHome,'settings.json');edit(settings,JSON.stringify({recoveryEnabled:true,learningEnabled:true,noProxy:c.defaults().noProxy},null,2)+'\n','new-settings');

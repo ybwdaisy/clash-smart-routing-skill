@@ -27,6 +27,51 @@ test('fresh cleanup backs up every edit, preserves client/subscriptions and can 
  assert.deepEqual(await safety.restoreFiles(journal),[]);fs.rmSync(journal,{recursive:true});assert.deepEqual(snap(f.home),before);
  }finally{f.done()}
 });
+test('fresh rebuild preserves a separate job with its own proxy environment and resets per-profile DNS as a map',async()=>{
+ const f=fixture();
+ try{
+  const job=path.join(f.home,'Library/LaunchAgents/example.worker.plist');
+  const plist='<plist><dict><key>Label</key><string>example.worker</string><key>ProgramArguments</key><array><string>/opt/tools/worker</string></array><key>EnvironmentVariables</key><dict><key>HTTPS_PROXY</key><string>http://localhost:1234</string></dict></dict></plist>';
+  f.write(job,plist);
+  const prefs=path.join(f.root,'verge.yaml');
+  fs.appendFileSync(prefs,'profile_dns_settings: {example: {enabled: true}}\nenable_silent_start: true\n');
+  const plan=reset.plan(f);
+  assert.deepEqual(plan.issues,[]);
+  assert.ok(!plan.agents.some(a=>a.file===job));
+  assert.ok(!plan.edits.some(e=>e.file===job));
+  const journal=path.join(f.home,'transaction');
+  fs.mkdirSync(journal);
+  safety.save(journal,{phase:'installing',deadline:Date.now()+10000,entries:[]});
+  reset.apply(plan,journal);
+  const after=Y.parse(fs.readFileSync(prefs,'utf8'));
+  assert.deepEqual(after.profile_dns_settings,{});
+  assert.equal(after.enable_system_proxy,true);
+  assert.equal(after.enable_silent_start,true);
+  assert.equal(fs.readFileSync(job,'utf8'),plist);
+  assert.ok(!fs.existsSync(path.join(f.home,'Library/LaunchAgents/local.old-proxy.plist')));
+ }finally{f.done()}
+});
+test('the armed guard survives the second inventory and other or modified guards still block cleanup',()=>{
+ const f=fixture();
+ try{
+  const before=reset.plan(f),dir=path.join(f.proxyHome,'backups','current');
+  const job=path.join(f.home,'Library/LaunchAgents',safety.guardLabel(dir)+'.plist');
+  const plist=safety.guardPlist(dir);
+  f.write(job,plist);
+  const after=reset.plan({...f,currentGuard:dir});
+  reset.recheck(before,after);
+  assert.deepEqual(after.issues,[]);
+  assert.ok(!after.edits.some(e=>e.file===job));
+  assert.ok(reset.plan(f).issues.some(issue=>issue.includes(job)));
+  const stale=path.join(f.proxyHome,'backups','previous');
+  f.write(path.join(path.dirname(job),safety.guardLabel(stale)+'.plist'),safety.guardPlist(stale));
+  assert.ok(reset.plan({...f,currentGuard:dir}).issues.some(issue=>issue.includes(safety.guardLabel(stale))));
+  f.write(job,plist.replace('<string>guard</string>','<string>other</string>'));
+  assert.throws(()=>reset.plan({...f,currentGuard:dir}),/rollback guard/);
+  fs.unlinkSync(job);
+  assert.throws(()=>reset.plan({...f,currentGuard:dir}),/rollback guard/);
+ }finally{f.done()}
+});
 test('a changed input aborts before cleanup and subscription aliases/traversal are rejected',()=>{
  const f=fixture();try{const p=reset.plan(f);fs.appendFileSync(path.join(f.home,'.zshrc'),'# later edit\n');assert.throws(()=>reset.apply(p,'unused'),/changed after preview/);assert.equal(fs.existsSync(path.join(f.home,'.local/bin/proxy')),true);
  const file=path.join(f.root,'profiles.yaml'),v=Y.parse(fs.readFileSync(file,'utf8'));v.items[1].file='sub.yaml';fs.writeFileSync(file,Y.stringify(v));assert.throws(()=>reset.plan(f),/aliases a subscription/);v.items[1].file='../elsewhere';fs.writeFileSync(file,Y.stringify(v));assert.throws(()=>reset.plan(f),/Unsafe profile/);
@@ -82,7 +127,7 @@ test('one setup --fresh call replaces an unmanaged command and rebuilds the comp
   patch(native,'quit',async()=>{quit=true});const spawn=cp.spawnSync;patch(cp,'spawnSync',(command,args,options)=>{if(command==='/usr/bin/open'){assert.equal(quit,true);const nativeCore=Y.parse(fs.readFileSync(path.join(f.root,'config.yaml'),'utf8'));assert.equal(nativeCore.dns,undefined);f.write(path.join(f.root,'clash-verge.yaml'),Y.stringify({...nativeCore,...original}));opened=true;return {status:0}}return spawn(command,args,options)});
   patch(context,'discover',async()=>({phase:'ready',selection,ports:{http:17890,socks:17890},systemProxy:{matches:true}}));
   const vars=Object.fromEntries(context.KEYS.map(k=>[k,'legacy']));patch(context,'launchctl',(action,key,value)=>{if(action==='getenv')return vars[key];vars[key]=action==='unsetenv'?null:value});
-  patch(safety,'begin',async(files,options)=>{assert.ok(options.extraAgents.some(a=>a.label==='local.old-proxy'));transaction=path.join(f.home,'transaction');fs.mkdirSync(transaction);safety.save(transaction,{phase:'armed',deadline:Date.now()+30000,entries:[],agents:[],launchd:{}});for(const file of files)safety.include(transaction,file);return transaction});patch(safety,'commit',dir=>{const j=safety.read(dir);safety.save(dir,{...j,phase:'committed'})});
+  patch(safety,'begin',async(files,options)=>{assert.ok(options.extraAgents.some(a=>a.label==='local.old-proxy'));transaction=path.join(f.proxyHome,'backups','fixture-transaction');fs.mkdirSync(transaction,{recursive:true});f.write(path.join(f.home,'Library/LaunchAgents',safety.guardLabel(transaction)+'.plist'),safety.guardPlist(transaction));safety.save(transaction,{phase:'armed',deadline:Date.now()+30000,entries:[],agents:[],launchd:{}});for(const file of files)safety.include(transaction,file);return transaction});patch(safety,'commit',dir=>{const j=safety.read(dir);safety.save(dir,{...j,phase:'committed'})});
   patch(router,'controller',()=>async()=>({}));patch(router,'verify',async()=>{if(!applied)throw Error('missing overlay');return {}});patch(router,'apply',async(ctx,api,args,io)=>{assert.equal(opened,true);assert.deepEqual(ctx.config.rules,original.rules);assert.equal(JSON.parse(fs.readFileSync(args['settings-file'])).monitorEnabled,true);io.write(ctx.scriptFile,router.render('',{monitorEnabled:true}));io.write(path.join(ctx.stateDir,'state.json'),'{"fresh":true}');applied=true;return {}});
   patch(manager,'install',async()=>{context.write('runtime.json',{phase:'ready',managerPid:123,clientName:'Clash Verge',selection,ports:{http:17890,socks:17890},launchd:{ok:true},eventMode:'events+timer'});return {pid:123,events:true}});patch(recovery,'main',async()=>({status:'public-endpoint-ok'}));patch(gui,'probe',async()=>({ok:true}));
   await assert.rejects(installer.setup({platform:'darwin'}),/not managed/);

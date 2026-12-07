@@ -4,7 +4,7 @@
 
 支持 **Clash Verge / Rev（Mihomo）**、**macOS FlClash**、**原生 macOS Clash（`com.hako.network`，试验适配）**，以及 **Shadowrocket 配置生成**。需自备节点订阅，支持不同厂商；原订阅文件保留，本地分流规则优先执行。
 
-**另一台 Mac 验证内网访问**　先连接公司 VPN，保持平时使用的代理客户端和 TUN 状态。已用新版的用户直接运行 `proxy doctor http://git.corp.example.test`，把示例换成实际服务地址。要试尚未安装的 PR 版本，按 [另一台 Mac 验证 PR #7](skills/clash-smart-routing/references/proxy.md#pr7-mac) 从独立目录运行，无须先替换已有 `proxy`。
+**另一台 Mac 验证内网访问**　先连接公司 VPN，保持平时使用的代理客户端和 TUN 状态。已用新版的用户直接运行 `proxy doctor http://git.corp.example.test`，把示例换成实际服务地址。[另一台 Mac 的更新与验证步骤](skills/clash-smart-routing/references/proxy.md#installation-and-update)。
 
 **一个域名后缀可以覆盖多层。** 在 Verge/Rev 上运行 `proxy intranet add example.com`，会同时匹配 `example.com`、`git.example.com`、`api.dev.example.com`。若官网根域要保留原策略，用 `proxy intranet add .example.com` 覆盖所有子域。详见 [域名匹配与内网设置](skills/clash-smart-routing/references/proxy.md#vpn-intranet-zones)。
 

@@ -9,6 +9,11 @@ function inspect(file){return fs.existsSync(file)?{exists:true,hash:hash(fs.read
 function include(dir,file){const j=read(dir);active(j);if(j.entries.some(e=>e.file===file))return;const original=inspect(file),backup=path.join(dir,'file-'+j.entries.length);if(original.exists)r.writePrivate(backup,fs.readFileSync(file));j.entries.push({file,backup,original,expected:original});save(dir,j);}
 function loaded(label){return cp.spawnSync('/bin/launchctl',['print','gui/'+process.getuid()+'/'+label],{encoding:'utf8',timeout:3000}).status===0;}
 const xml=x=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function guardLabel(dir){return 'io.github.clash-smart-routing.proxy-guard-'+path.basename(dir)}
+function guardPlist(dir){
+ const args=[process.execPath,fs.realpathSync(__filename),'guard',dir].map(x=>'<string>'+xml(x)+'</string>').join('');
+ return '<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>'+guardLabel(dir)+'</string><key>ProgramArguments</key><array>'+args+'</array><key>RunAtLoad</key><true/><key>StandardErrorPath</key><string>'+xml(path.join(dir,'guard-error.log'))+'</string></dict></plist>';
+}
 async function begin(files,{timeoutMs=180000,extraAgents=[]}={}){
  const dir=c.file('backups/'+new Date().toISOString().replace(/[:.]/g,'-')+'-'+crypto.randomBytes(3).toString('hex'));
  fs.mkdirSync(dir,{recursive:true,mode:0o700});
@@ -19,11 +24,10 @@ async function begin(files,{timeoutMs=180000,extraAgents=[]}={}){
  const fallbackApp=selected.status==='active'&&selected.root===fallback?selected.app:null;
  const started=cp.spawnSync('/bin/ps',['-p',String(process.pid),'-o','lstart='],{encoding:'utf8'}).stdout.trim();
  const snapshot=await fallbackSnapshot(fallback,fallbackApp);
- const journal={fallbackSnapshot:snapshot,workerExe:process.execPath,workerMayTerminate:['proxy-cli.cjs','proxy-install.cjs','proxy-safety.cjs'].some(name=>process.argv[1]===path.join(__dirname,name)),version:1,phase:'armed',deadline:Date.now()+timeoutMs,workerPid:process.pid,workerStarted:started,entries,agents,fallback,fallbackApp,environmentOwner:c.read('environment-owner.json'),launchd:Object.fromEntries(c.KEYS.map(k=>[k,c.launchctl('getenv',k)])),label:'io.github.clash-smart-routing.proxy-guard-'+path.basename(dir)};
+ const journal={fallbackSnapshot:snapshot,workerExe:process.execPath,workerMayTerminate:['proxy-cli.cjs','proxy-install.cjs','proxy-safety.cjs'].some(name=>process.argv[1]===path.join(__dirname,name)),version:1,phase:'armed',deadline:Date.now()+timeoutMs,workerPid:process.pid,workerStarted:started,entries,agents,fallback,fallbackApp,environmentOwner:c.read('environment-owner.json'),launchd:Object.fromEntries(c.KEYS.map(k=>[k,c.launchctl('getenv',k)])),label:guardLabel(dir)};
  save(dir,journal);
  const plist=path.join(os.homedir(),'Library/LaunchAgents',journal.label+'.plist');
- const args=[process.execPath,fs.realpathSync(__filename),'guard',dir].map(x=>'<string>'+xml(x)+'</string>').join('');
- r.writePrivate(plist,'<?xml version="1.0"?><plist version="1.0"><dict><key>Label</key><string>'+journal.label+'</string><key>ProgramArguments</key><array>'+args+'</array><key>RunAtLoad</key><true/><key>StandardErrorPath</key><string>'+xml(path.join(dir,'guard-error.log'))+'</string></dict></plist>');
+ r.writePrivate(plist,guardPlist(dir));
  const boot=cp.spawnSync('/bin/launchctl',['bootstrap','gui/'+process.getuid(),plist],{encoding:'utf8',timeout:5000});if(boot.status!==0)throw Error('Cannot arm independent rollback guard');
  for(let i=0;i<50&&!fs.existsSync(path.join(dir,'ready'));i++)await pause(100);
  if(!fs.existsSync(path.join(dir,'ready')))throw Error('Independent guard did not acknowledge readiness');
@@ -90,4 +94,4 @@ async function rollback(dir,deps={}){
 }
 async function guard(dir){fs.writeFileSync(path.join(dir,'ready'),String(process.pid),{mode:0o600});while(true){const j=read(dir);if(['committed','rolled-back','recovery-failed'].includes(j.phase))return;if(j.phase==='failed'||Date.now()>j.deadline){await rollback(dir);fs.rmSync(path.join(os.homedir(),'Library/LaunchAgents',j.label+'.plist'),{force:true});const cleanup=cp.spawn('/bin/launchctl',['bootout','gui/'+process.getuid()+'/'+j.label],{detached:true,stdio:'ignore',env:c.cleanEnv()});cleanup.unref();return;}await pause(500)}}
 if(require.main===module&&process.argv[2]==='guard')guard(process.argv[3]).catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={fallbackSnapshot,begin,read,save,include,write,remove,stage,commit,fail,restoreFiles,rollback,retire,restoreVerge};
+module.exports={guardLabel,guardPlist,fallbackSnapshot,begin,read,save,include,write,remove,stage,commit,fail,restoreFiles,rollback,retire,restoreVerge};

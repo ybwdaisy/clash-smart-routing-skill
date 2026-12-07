@@ -4,17 +4,17 @@
 
 <a id="pr7-mac"></a>
 
-## 在另一台 Mac 验证 PR #7
+## 在另一台 Mac 验证内网访问
 
 准备 Git、Node.js 18+ 和 npm。连接这台 Mac 平时使用的公司 VPN，只开一个已经导入订阅的 Clash 客户端。如果问题发生在 TUN 开启时，保持该状态。公司域名后缀自动同步适用于 macOS Clash Verge/Rev。
 
-**1. 取出 PR 版本。** 下面使用一个新的试用目录。整段在同一个终端执行。已有这个试用目录时，从 `cd` 那一行开始。这样可保留原来的仓库、终端命令和后台服务。
+**1. 取出主分支版本。** 下面使用一个新的试用目录。整段在同一个终端执行。已有这个试用目录时，从 `cd` 那一行开始。这样可保留原来的仓库、终端命令和后台服务。
 
 ```sh
-git clone https://github.com/ybwdaisy/clash-smart-routing-skill.git "$HOME/clash-smart-routing-pr7" &&
-cd "$HOME/clash-smart-routing-pr7" &&
-git fetch origin refs/pull/7/head &&
-git switch --detach FETCH_HEAD &&
+git clone https://github.com/ybwdaisy/clash-smart-routing-skill.git "$HOME/clash-smart-routing-check" &&
+cd "$HOME/clash-smart-routing-check" &&
+git switch main &&
+git pull --ff-only origin main &&
 npm --prefix skills/clash-smart-routing ci --ignore-scripts --no-audit --no-fund
 ```
 
@@ -28,7 +28,7 @@ node "$cli" status
 node "$cli" doctor http://git.corp.example.test
 ```
 
-提交号应与 PR 顶部最新提交一致，帮助中应出现 `proxy doctor <host or HTTP(S) origin>`。这里直接运行试用目录里的 CLI，即使原来有同名命令也能准确测试新版。以上步骤验证诊断功能和当前网络；它们不会安装后台服务或应用新的域名规则。
+提交号应与 仓库主分支提交一致，帮助中应出现 `proxy doctor <host or HTTP(S) origin>`。这里直接运行试用目录里的 CLI，即使原来有同名命令也能准确测试新版。以上步骤验证诊断功能和当前网络；它们不会安装后台服务或应用新的域名规则。
 
 **3. 核对结果。** 先看输出中的客户端和目标地址，再看最后两行的访问结果和结论。用浏览器打开同一地址核验业务页面。若要进一步验证域名规则生效，需先按下节安装本版，再按[内网域名设置](#vpn-intranet-zones)配置自己的后缀，重新运行同一条诊断，并在 Clash 连接面板核对该请求命中 `DIRECT`。外网用 `proxy check` 做对照。
 
@@ -41,7 +41,7 @@ node "$cli" doctor http://git.corp.example.test
 
 安装器写入 zsh 入口和一个用户 LaunchAgent。当前版本复制到 `~/.local/bin/proxy` 的启动器默认从 `${CODEX_HOME:-$HOME/.codex}/skills/clash-smart-routing` 加载 CLI。请让这个位置指向本次要使用的完整 Skill，以便终端与后台运行同一版。
 
-- **已有 Skill**：用原来的安装方式更新该目录，或更新它已经指向的仓库。试用 PR 时，先核对该目录与试用版的差异；需要保留旧安装时，继续用上面的独立 CLI 验证。
+- **已有 Skill**：用原来的安装方式更新该目录，或更新它已经指向的仓库。通过 Git 更新时，在对应仓库的 `main` 分支执行 `git pull --ff-only origin main`。
 - **首次安装且该目录尚不存在**：在准备长期保留的仓库根目录执行下面这段，将 Skill 链接到启动器的默认位置。目录已存在时先核对其来源。
 
 ```sh
