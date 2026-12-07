@@ -9,6 +9,29 @@ function write(name,value){const text=typeof value==='string'?value:JSON.stringi
 function cleanEnv(env=process.env){return Object.fromEntries(Object.entries(env).filter(([k])=>!KEYS.includes(k)&&!['PROXY_SHELL_MODE','PROXY_CONTEXT'].includes(k)));}
 function defaults(){return {recoveryEnabled:true,learningEnabled:true,noProxy:['localhost','127.0.0.1','::1','.local','.lan','.internal']};}
 function settings(){return {...defaults(),...read('settings.json',{})};}
+// Interactive edits must preserve unrelated settings, including unknown fields.
+function readSettingsForEdit(){
+ let raw;
+ try{raw=fs.readFileSync(file('settings.json'),'utf8')}catch(e){if(e.code==='ENOENT')return {};throw e;}
+ let data;
+ try{data=JSON.parse(raw)}catch{throw Error('settings.json 格式错误，请先修复文件');}
+ if(!data||typeof data!=='object'||Array.isArray(data))throw Error('settings.json 顶层必须是对象');
+ return data;
+}
+
+function editSettings(edit){
+ fs.mkdirSync(base(),{recursive:true,mode:0o700});
+ const lock=file('settings-edit.lock');
+ try{fs.writeFileSync(lock,String(process.pid),{flag:'wx',mode:0o600});}
+ catch(e){if(e.code==='EEXIST')throw Error('另一个设置编辑尚未结束。请重试；若持续失败，请核对 '+lock+' 中的进程。');throw e;}
+ try{
+  const data=readSettingsForEdit();
+  const before=JSON.stringify(data);
+  const result=edit(data);
+  if(JSON.stringify(data)!==before)write('settings.json',data);
+  return result;
+ }finally{fs.unlinkSync(lock);}
+}
 function noProxy(values){if(!Array.isArray(values)||values.some(x=>typeof x!=='string'||!x||!/^[-A-Za-z0-9_.*:/]+$/.test(x)))throw Error('Invalid no_proxy entry');return [...new Set(values)].join(',');}
 function hostsAddresses(file){
  const hosts=new Map();
@@ -29,13 +52,14 @@ function hostsAddresses(file){
 function hostsNames(file){return [...hostsAddresses(file).keys()];}
 function variables(context,config=settings(),systemHostsFile='/etc/hosts'){
  if(context.phase!=='ready')return Object.fromEntries(KEYS.map(k=>[k,null]));
- const vpn=require('./vpn-intranet.cjs'), applied=vpn.appliedHosts(context);
+ const vpn=require('./vpn-intranet.cjs'), applied=vpn.appliedSettings(context);
+ const hosts=applied.vpnHosts??{};
  const configured=hostsAddresses(config.noProxyHostsFile);
  let aliases=[...configured.keys()];
- if(Object.keys(applied).length){
+ if(Object.keys(hosts).length){
   let system;
   try{system=config.noProxyHostsFile===systemHostsFile?configured:hostsAddresses(systemHostsFile)}catch{system=new Map()}
-  aliases=vpn.bypassNames(applied,system,aliases);
+  aliases=vpn.bypassNames(hosts,system,aliases);
  }
  const http='http://127.0.0.1:'+context.ports.http,socks=context.ports.socks?'socks5h://127.0.0.1:'+context.ports.socks:null,bypass=noProxy([...config.noProxy,...aliases]);
  return {http_proxy:http,https_proxy:http,all_proxy:socks,no_proxy:bypass,HTTP_PROXY:http,HTTPS_PROXY:http,ALL_PROXY:socks,NO_PROXY:bypass};
@@ -134,4 +158,4 @@ function restoreLaunchd(ops=launchctl,ownership=read('environment-owner.json')){
  if(!ownership)return;for(const key of KEYS)if(ops('getenv',key)===ownership.last[key])ops(ownership.baseline[key]===null?'unsetenv':'setenv',key,ownership.baseline[key]===null?undefined:ownership.baseline[key]);
 }
 function guiReady(state){return state.transport==='native-vpn'?state.vpn?.connected===true:state.systemProxy?.matches===true;}
-module.exports={flCoreOwns,netstatPids,processRows,serviceOwns,hostsNames,guiReady,defaults,KEYS,base,file,read,write,cleanEnv,settings,noProxy,variables,quote,shell,discover,ownsListener,systemMatches,launchctl,syncLaunchd,restoreLaunchd};
+module.exports={flCoreOwns,netstatPids,processRows,serviceOwns,hostsNames,guiReady,defaults,KEYS,base,file,read,write,cleanEnv,settings,readSettingsForEdit,editSettings,noProxy,variables,quote,shell,discover,ownsListener,systemMatches,launchctl,syncLaunchd,restoreLaunchd};

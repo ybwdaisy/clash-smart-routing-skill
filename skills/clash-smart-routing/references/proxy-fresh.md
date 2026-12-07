@@ -20,9 +20,9 @@ proxy status
 
 - 当前用户的 `.zshrc/.zprofile/.zshenv/.zlogin`（含当前 `ZDOTDIR`）、其中可静态解析的本地 source 文件、旧 `proxy.zsh`：移除代理函数、别名、固定环境变量、旧加载和 hook。组合 export 只删除代理变量，其他变量保留。旧 loader 中无关内容继续保留。
 - 用户 PATH 常见目录内的 `proxy/clash-net` 可执行文件，不要求它们已有本 skill 标记。先备份，再由新入口替代。
-- 旧 skill 启动项、专用 proxy 脚本启动项及只设置代理环境的用户 LaunchAgent。客户端自身启动项、其他服务保留；混合用途任务不能整份删除。
+- 旧 skill 启动项、专用 proxy 脚本启动项及只设置代理环境的用户 LaunchAgent。其他应用在启动项的 `EnvironmentVariables` 中设置的代理仅作用于该应用及其子进程，重建会保留其启动项和环境。退出客户端后会再次核验本次回退守护；守护缺失、被改写或发现其他未识别的代理启动项时，清理会停止。
 - 当前 Verge 数据目录内所有已登记的自定义 script/merge/rules/proxies/groups 覆写：重置为中性内容，保留客户端需要的登记关系及每份订阅。
-- 旧自定义 DNS/hosts、PAC 开关、代理绕过设置、启动脚本与 TUN 设置：撤销自定义值，以新系统代理模式运行，不开 TUN。原订阅自带的 DNS/hosts 仍属于订阅内容。
+- 旧自定义 DNS/hosts、PAC 开关、代理绕过设置、启动脚本与 TUN 设置：撤销自定义值，以新系统代理模式运行，不开 TUN。各订阅的本地 DNS 覆盖清空为空映射 `{}`，供 Verge 重新加载。原订阅自带的 DNS/hosts 仍属于订阅内容。
 - 旧路由策略/归属元数据、旧 no_proxy 列表和用户 launchd 的八个大小写代理变量：按新默认配置重建。历史备份、请求预算和故障冷却记录保留，避免重建清零后绕过限额。
 
 本流程重建代理相关设置，不卸载 App，不删除客户端数据目录，不修改其他用户、系统级 `/etc` 或 LaunchDaemon。只处理当前运行的 Verge；其他客户端不在本次清理范围。

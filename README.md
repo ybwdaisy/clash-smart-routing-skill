@@ -4,6 +4,10 @@
 
 支持 **Clash Verge / Rev（Mihomo）**、**macOS FlClash**、**原生 macOS Clash（`com.hako.network`，试验适配）**，以及 **Shadowrocket 配置生成**。需自备节点订阅，支持不同厂商；原订阅文件保留，本地分流规则优先执行。
 
+**另一台 Mac 验证内网访问**　先连接公司 VPN，保持平时使用的代理客户端和 TUN 状态。已用新版的用户直接运行 `proxy doctor http://git.corp.example.test`，把示例换成实际服务地址。[另一台 Mac 的更新与验证步骤](skills/clash-smart-routing/references/proxy.md#installation-and-update)。
+
+**一个域名后缀可以覆盖多层。** 在 Verge/Rev 上运行 `proxy intranet add example.com`，会同时匹配 `example.com`、`git.example.com`、`api.dev.example.com`。若官网根域要保留原策略，用 `proxy intranet add .example.com` 覆盖所有子域。详见 [域名匹配与内网设置](skills/clash-smart-routing/references/proxy.md#vpn-intranet-zones)。
+
 ## 交给 AI 助手配置
 
 AI 助手通过 `SKILL.md` 获取操作说明，调用本地脚本完成配置、诊断和验证。支持 Skill 的工具可加载完整的 `skills/clash-smart-routing` 目录，也可以直接从仓库读取并使用。
@@ -27,7 +31,7 @@ npm --prefix "$skill_dir" ci --ignore-scripts --no-audit --no-fund
 
 ### 电脑端：一个 `proxy` 命令（macOS）
 
-在 Clash Verge / Rev 或 FlClash 中导入订阅，只开其中一个 App。接着在上述同一终端运行；`skill_dir` 是完整 Skill 的实际绝对路径，既可指向仓库内目录，也可指向 AI 工具安装的 Skill 目录：
+在 Clash Verge / Rev 或 FlClash 中导入订阅，只开其中一个 App。正式安装前，按 [安装和更新](skills/clash-smart-routing/references/proxy.md#install) 确认命令入口指向同一份 Skill，再在同一终端运行：
 
 ```sh
 node "$skill_dir/scripts/proxy-cli.cjs" setup --dry-run
@@ -44,6 +48,7 @@ proxy check --gui
 proxy                    # 开启当前终端代理
 proxy off                # 只关闭当前终端，直到 proxy on
 proxy status             # 当前 App、端口、TUN 开关与网卡、终端/GUI/后台状态
+proxy doctor git.corp.example.test  # 换成实际域名；HTTP 服务请带 http://
 proxy recover            # 三站双轮筛选后选择节点，失败回退
 proxy auto status        # 自动恢复状态；on/off 控制开关
 proxy monitor status     # 省流学习状态；on/off 控制开关
@@ -123,7 +128,7 @@ tun:
 3. 分别运行 `route -n get <VPN服务器实际IP>` 和 `route -n get <内网服务实际IP>`（替换整个尖括号占位符）。VPN 服务器应走物理出口，内网服务应走 OpenVPN 隧道，不能被 Clash TUN 接管。
 4. 实际访问一个内网服务，再检查 ChatGPT / GitHub 等代理连接；HTTP 有响应只能证明网络可达，不等于业务登录成功。
 
-IP 已通但内部域名不通时，继续检查公司 DNS、Clash DNS 和 hosts 映射，不要一律换成公共 DNS。仅凭两个接口都叫 `utun` 不能判断冲突。
+内网域名打不开时，运行 `proxy doctor <域名>`，例如 `proxy doctor http://git.corp.example.test`。工具会对照系统 DNS、Clash DNS、目标 IP 的路由以及直连和本地代理两条访问路径。只传域名时测试 HTTPS 443，HTTP 或非标准端口请写完整来源地址。后台状态中的「配置已应用」仅表示配置检查通过。
 
 不想手动找地址，可以把这段话交给 AI 助手：
 

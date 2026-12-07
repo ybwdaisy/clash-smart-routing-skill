@@ -152,6 +152,7 @@ async function settingsFor(ctx, api, args) {
   if (args['settings-file']) {
     const updates = JSON.parse(fs.readFileSync(args['settings-file'], 'utf8'));
     if (Object.hasOwn(updates, 'vpnHosts')) throw Error('Configure vpnIntranetSources instead of setting managed vpnHosts directly');
+    if (Object.hasOwn(updates, 'vpnZones')) throw Error('Configure vpnIntranetZones instead of setting managed vpnZones directly');
     Object.assign(settings, updates);
   }
   // Legacy node preferences must not create an AI route independent of the UI selection.
@@ -242,6 +243,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const settingsBefore = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, 'utf8') : null;
   const settings = await settingsFor(ctx, api, args);
   if (args.vpnHosts !== undefined) settings.vpnHosts = args.vpnHosts;
+  if (args.vpnZones !== undefined) settings.vpnZones = args.vpnZones;
   const stateFile = path.join(ctx.stateDir, 'state.json');
   const oldState = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null;
   const currentScript = fs.readFileSync(ctx.scriptFile, 'utf8');
@@ -249,7 +251,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   if (!oldState && currentScript.startsWith(MARKER)) throw Error('Managed script found without its backup; recover state before overwriting');
   const previous = oldState ? fs.readFileSync(oldState.originalScript, 'utf8') : currentScript;
   const clean = clone(ctx.config);
-  const vpnOwnership = require('./vpn-intranet.cjs').prepareCandidate(clean, settings.vpnHosts ?? {}, oldState?.vpnOwnership, ctx.subscription);
+  const vpnOwnership = require('./vpn-intranet.cjs').prepareCandidate(clean, settings.vpnHosts ?? {}, oldState?.vpnOwnership, ctx.subscription, settings.vpnZones);
   const candidate = engine.apply(clean, settings);
   const learnedFile = path.join(ctx.stateDir, 'learned.yaml');
   if (settings.monitorEnabled && !fs.existsSync(learnedFile)) io.write(learnedFile, 'payload: []\n');

@@ -50,15 +50,16 @@ async function run(){
  const event=()=>{clearTimeout(eventTimer);eventTimer=setTimeout(()=>{metrics.events++;trigger()},250);};
  const stopSignal=()=>{stopping=true;trigger()};process.on('SIGTERM',stopSignal);process.on('SIGINT',stopSignal);
  const monitor=require('./routing-monitor.cjs'),vpn=require('./vpn-intranet.cjs');
- let vpnStatus, vpnRetryAfter=0;
+ const inspectVPN=vpn.runtimeInspector(router);
+ let vpnStatus, vpnRetryAfter=0, vpnRevision=0;
  const workers=Object.fromEntries([['recovery','node-watchdog.cjs'],['learning','routing-monitor.cjs']].map(([kind,script])=>[kind,new follow.Follower({
   select:()=>state.phase==='ready'&&!(kind==='learning'&&state.capabilities?.learning===false)&&context.settings()[kind==='recovery'?'recoveryEnabled':'learningEnabled']?state.selection:{status:'paused-'+state.phase},now:Date.now,
   spawn:root=>{const child=cp.spawn(process.execPath,[path.join(__dirname,script),'watch','--config-dir',root],{detached:true,env:{...context.cleanEnv(),CLASH_NET_FOLLOW_ACTIVE:'1'},stdio:'inherit'});child.on('error',()=>{});return child},
   stop:follow.stopChild,cleanup:async(root,pid)=>{follow.cleanOwnedLocks(root,pid);if(kind==='learning')await monitor.clearOnLeave(root)},
   report:()=>{} })]));
- function addWatch(dir,accept){if(watches.has(dir)||!fs.existsSync(dir))return;try{const w=fs.watch(dir,(_,name)=>{if(!name||accept(String(name)))event()});w.on('error',()=>{});watches.set(dir,w)}catch{}}
- addWatch(context.base(),name=>name==='settings.json');
- addWatch(path.join(os.homedir(),'Library/Preferences'),name=>/clash|verge|follow/i.test(name));
+ function addWatch(dir,accept){if(watches.has(dir)||!fs.existsSync(dir))return;try{const w=fs.watch(dir,(_,name)=>{if(accept(name ? String(name) : ''))event()});w.on('error',()=>{});watches.set(dir,w)}catch{}}
+ addWatch(context.base(),name=>!name||name==='settings.json');
+ addWatch(path.join(os.homedir(),'Library/Preferences'),name=>!name||/clash|verge|follow/i.test(name));
  const helper=context.file('bin/proxy-events');
  if(fs.existsSync(helper)){
   eventChild=cp.spawn(helper,[],{env:context.cleanEnv(),stdio:['ignore','pipe','ignore']});let buffer='';
@@ -69,11 +70,16 @@ async function run(){
   while(!stopping){
    queued=false;metrics.discoveries++;state=await context.discover();
    const key=JSON.stringify([state.selection?.root,state.selection?.pid]);if(key!==startKey){startKey=key;startingSince=Date.now();vpnRetryAfter=0}
-   for(const root of router.discover())addWatch(root,name=>/^(native\.json|config\.yaml|clash-verge\.yaml|verge\.yaml|profiles\.yaml|database\.sqlite(?:-wal)?)$/.test(name));
+   for(const root of router.discover())addWatch(root,name=>{
+    if(name&&!/^(native\.json|config\.yaml|clash-verge\.yaml|verge\.yaml|profiles\.yaml|database\.sqlite(?:-wal)?)$/.test(name))return false;
+    if(root===state.selection?.root)vpnRevision++;
+    return true;
+   });
    const config=context.settings();
-   if(config.noProxyHostsFile)addWatch(path.dirname(config.noProxyHostsFile),name=>name===path.basename(config.noProxyHostsFile));
+   if(config.noProxyHostsFile)addWatch(path.dirname(config.noProxyHostsFile),name=>!name||name===path.basename(config.noProxyHostsFile));
    if(Date.now()>=vpnRetryAfter){
-    try{vpnStatus=await vpn.synchronize(state,config.vpnIntranetSources,router)}
+    try{const sync=await vpn.synchronize(state,config.vpnIntranetSources,router,config.vpnIntranetZones);
+     vpnStatus=await inspectVPN(state,sync,vpnRevision)}
     catch{vpnStatus={status:'sync-failed'};vpnRetryAfter=Date.now()+60000}
    }
    const values=context.variables(state,config),encoded=JSON.stringify(values);let environment=context.read('runtime.json')?.launchd||null;
