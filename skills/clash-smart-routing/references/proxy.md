@@ -84,6 +84,18 @@ proxy check --gui
 
 需要结构化结果时运行 `proxy doctor http://git.corp.example.test --json`。报告含本机 DNS 和路由信息，分享前可隐去公司域名和 IP。HTTP 响应证明服务在该路径有响应，登录权限仍需在业务应用核验。
 
+<a id="openvpn-system-bypass"></a>
+
+### Chrome 上外网正常，内网 Git 经系统代理返回 502
+
+在 Clash Verge/Rev、公司 OpenVPN 同时开启时，先运行 `proxy doctor http://git.corp.example.test`，换成实际服务地址。若系统 DNS 的所有地址都经已连接的 OpenVPN 网卡、直连服务有响应、强制经过本地代理却失败，按以下步骤处理。端口和网卡编号以本机输出为准。
+
+1. **浏览器**　在 Verge 的「设置 → 系统代理」打开绕过设置，先记下全部现有项。启用自定义列表，保留原有项并追加已验证的主机，保存到 Verge。如果公司确认一个域的**所有子域**都应走 VPN，可填 `*.corp.example.test`；根域保留原有策略。用 `scutil --proxy` 核对生效项。仅修改网络服务的临时值，可能在 Verge 下次启动时被覆盖。
+2. **终端**　运行 `proxy intranet bypass add http://git.corp.example.test`。命令重新验证两条路径和 OpenVPN 网卡，然后只把输入的主机名写入已有的 `noProxy` 列表。匹配细节取决于程序，例如 curl 也会匹配这个主机名之下的子域。新开终端或运行 `proxy on` 生效。撤销用 `proxy intranet bypass remove git.corp.example.test`；浏览器绕过项在 Verge 里单独撤销。
+3. **验收**　用平时的 Chrome 同时打开内网服务、官网、外网站点，并用日常终端命令访问同一服务。`doctor` 的强制代理测试会刻意绕开例外，修复后仍可能返回 502。用 Skill 的 `scripts/probe.cjs` 查看国内站点与中国 IP 的实际 DIRECT 规则命中。
+
+Tailscale 也在运行时，可以同时开启 Verge 系统代理与 TUN。若要验证纯 TUN，在目标浏览器实际访问外网，并用 `proxy doctor` 对比系统 DNS 和访问路径。`proxy check` 经本地代理探测，无法单独证明纯 TUN 的浏览器访问。若名字只有 Clash 能解析，继续保留经 Clash 的路径。
+
 <a id="vpn-intranet-zones"></a>
 
 ## 内网域名后缀（Verge/Rev）

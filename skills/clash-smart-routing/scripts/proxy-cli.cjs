@@ -21,9 +21,31 @@ async function feature(kind,args){const action=args[0]||'status';if(!['on','off'
  if(action!=='status'){c.editSettings(settings=>{settings[kind==='recovery'?'recoveryEnabled':'learningEnabled']=action==='on';});}
  const state=c.read('runtime.json'),requestedEnabled=c.settings()[kind==='recovery'?'recoveryEnabled':'learningEnabled'],unavailable=kind==='learning'&&state?.capabilities?.learning===false;
  return {feature:kind,followingApp:state?.clientName||null,enabled:requestedEnabled&&!unavailable,requestedEnabled,reason:unavailable?'native-app-managed-configuration':null,worker:state?.workers?.[kind]||null,report:workerReport(state,kind)};}
+async function intranetBypass(args) {
+ const [action, input] = args;
+ if (args.length !== 2 || !['add','remove'].includes(action))
+  throw Error('用法：proxy intranet bypass add/remove <主机或 HTTP(S) 来源地址>');
+ const doctor = require('./intranet-doctor.cjs');
+ const url = doctor.targetURL(input);
+ const host = url.hostname;
+ if (action === 'add') {
+  require('./vpn-intranet.cjs').desiredZones({domains:[host]});
+  const report = await doctor.run(url.origin);
+  if (!report.openVPNBypass) throw Error('未添加环境绕过。' + report.conclusion);
+ }
+ return c.editSettings(settings => {
+  const names = settings.noProxy ?? c.defaults().noProxy;
+  c.noProxy(names);
+  if (action === 'add' && names.includes(host)) return host + ' 已在 noProxy 中';
+  if (action === 'remove' && !names.includes(host)) return host + ' 未在 noProxy 中';
+  settings.noProxy = action === 'add' ? [...names,host] : names.filter(name => name !== host);
+  return '已更新 ' + host + ' 的环境绕过。新终端生效；Verge 的系统代理绕过列表单独保存。';
+ });
+}
 function intranet(args){
  const {desiredZones}=require('./vpn-intranet.cjs');
  const [action='list',...rest]=args;
+ if(action==='bypass')return intranetBypass(rest);
  if(action==='list' && rest.length===0){
   const zones=desiredZones(c.readSettingsForEdit().vpnIntranetZones);
   return ['内网直连后缀：'+(zones.domains.join(', ')||'（无）'),'仅真实 DNS 后缀：'+(zones.dnsOnly.join(', ')||'（无）')].join('\n');
@@ -44,7 +66,7 @@ function intranet(args){
  });
 }
 async function main(argv){const args=[...argv],command=args.shift()||'on';
- if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|intranet|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy intranet list | add/remove <suffix> [--dns-only]\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
+ if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|intranet|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy intranet list | add/remove <suffix> [--dns-only]\nproxy intranet bypass add/remove <host or HTTP(S) origin>\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
  if(command==='intranet')return intranet(args);
  if(command==='setup'){if(args.some(x=>!['--rollback','--fresh','--dry-run'].includes(x))||args.includes('--rollback')&&args.length!==1)throw Error('Use setup [--fresh] [--dry-run] or setup --rollback');return args.includes('--rollback')?require('./proxy-install.cjs').rollback():require('./proxy-install.cjs').setup({dryRun:args.includes('--dry-run'),fresh:args.includes('--fresh')});}
  if(command==='check'&&args.includes('--gui'))return require('./proxy-gui.cjs').probe();
