@@ -85,6 +85,21 @@ async function service(url, port) {
     !(port && url.protocol === 'http:' && http >= 400), http, peer: net.isIP(peer || '') ? peer : null};
 }
 
+async function openVPNInterfaces(cmd = command) {
+  const services = await cmd('/usr/sbin/scutil', ['--nc', 'list']);
+  const interfaces = [];
+  for (const line of (services || '').split('\n')) {
+    const service = line.match(/^\s*\*?\s*\(Connected\)\s+([0-9a-f-]{36})\s+VPN\s+\(org\.openvpn\.client\.app\)/i);
+    if (!service) continue;
+    const status = await cmd('/usr/sbin/scutil', ['--nc', 'status', service[1]]);
+    if (!status?.startsWith('Connected\n')) return [];
+    const name = status.match(/^\s*InterfaceName\s*:\s*(utun\d+)\s*$/m)?.[1];
+    if (!name) return [];
+    interfaces.push(name);
+  }
+  return interfaces;
+}
+
 // Only recommend bypass when every system answer and the actual successful
 // connection use the verified OpenVPN path. Other utun devices may be Clash or Tailscale.
 async function openVPNBypass(report, cmd) {
@@ -95,12 +110,7 @@ async function openVPNBypass(report, cmd) {
   if (!route || !/^utun\d+$/.test(route.interface) || route.interface === tun.device) return null;
   if (!systemDNS.addresses.every(ip => routes.some(row =>
     row.ip === ip && row.private && row.interface === route.interface))) return null;
-  const services = await cmd('/usr/sbin/scutil', ['--nc', 'list']);
-  for (const line of (services || '').split('\n')) {
-    const service = line.match(/^\s*\*?\s*\(Connected\)\s+([0-9a-f-]{36})\s+VPN\s+\(org\.openvpn\.client\.app\)/i);
-    if (!service) continue;
-    const status = await cmd('/usr/sbin/scutil', ['--nc', 'status', service[1]]);
-    if (!status?.startsWith('Connected\n') || status.match(/^\s*InterfaceName\s*:\s*(utun\d+)\s*$/m)?.[1] !== route.interface) continue;
+  if ((await openVPNInterfaces(cmd)).includes(route.interface)) {
     const host = new URL(report.target).hostname;
     const system = await cmd('/usr/sbin/scutil', ['--proxy']);
     const exceptions = system?.match(/ExceptionsList\s*:\s*<array>\s*\{([^}]*)\}/)?.[1] || '';
@@ -173,4 +183,4 @@ function format(r) {
     ...r.routes.map(x=>x.ip+' → '+(x.interface || '路由未知')),
     '绕过显式代理：'+response(r.direct)+'；经本地代理：'+response(r.proxy), r.conclusion].join('\n');
 }
-module.exports = {run, format, targetURL, scopedResolvers, localListener, resolveAt};
+module.exports = {openVPNInterfaces, run, format, targetURL, scopedResolvers, localListener, resolveAt};

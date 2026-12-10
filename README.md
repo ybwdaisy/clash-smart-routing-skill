@@ -8,7 +8,7 @@
 
 **TUN 与 OpenVPN 双开时内网返回 502**　如果外网正常、内网直连有响应，按[浏览器与终端绕过步骤](skills/clash-smart-routing/references/proxy.md#openvpn-system-bypass)处理。
 
-**一个域名后缀可以覆盖多层。** 在 Verge/Rev 上运行 `proxy intranet add example.com`，会同时匹配 `example.com`、`git.example.com`、`api.dev.example.com`。若官网根域要保留原策略，用 `proxy intranet add .example.com` 覆盖所有子域。详见 [域名匹配与内网设置](skills/clash-smart-routing/references/proxy.md#vpn-intranet-zones)。
+**一个域名后缀可以覆盖多层。** 在 Verge/Rev 上运行 `proxy intranet add example.com`，会同时匹配 `example.com`、`git.example.com`、`api.dev.example.com`。若官网根域要保留原策略，用 `proxy intranet add .example.com` 覆盖所有子域。macOS 上连接单个 OpenVPN Connect 隧道后，终端和浏览器使用同一后缀规则，经 Clash 的请求也能走公司 VPN。详见 [域名匹配与内网设置](skills/clash-smart-routing/references/proxy.md#vpn-intranet-zones)。
 
 ## 交给 AI 助手配置
 

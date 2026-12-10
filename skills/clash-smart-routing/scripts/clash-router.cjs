@@ -153,6 +153,7 @@ async function settingsFor(ctx, api, args) {
     const updates = JSON.parse(fs.readFileSync(args['settings-file'], 'utf8'));
     if (Object.hasOwn(updates, 'vpnHosts')) throw Error('Configure vpnIntranetSources instead of setting managed vpnHosts directly');
     if (Object.hasOwn(updates, 'vpnZones')) throw Error('Configure vpnIntranetZones instead of setting managed vpnZones directly');
+    if (Object.hasOwn(updates, 'vpnInterface')) throw Error('The OpenVPN interface is discovered automatically');
     Object.assign(settings, updates);
   }
   // Legacy node preferences must not create an AI route independent of the UI selection.
@@ -244,6 +245,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const settings = await settingsFor(ctx, api, args);
   if (args.vpnHosts !== undefined) settings.vpnHosts = args.vpnHosts;
   if (args.vpnZones !== undefined) settings.vpnZones = args.vpnZones;
+  if (args.vpnInterface !== undefined) settings.vpnInterface = args.vpnInterface;
   const stateFile = path.join(ctx.stateDir, 'state.json');
   const oldState = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null;
   const currentScript = fs.readFileSync(ctx.scriptFile, 'utf8');

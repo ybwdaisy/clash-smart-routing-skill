@@ -142,3 +142,61 @@ test('recheck live rules on reload even when applied settings are unchanged', as
   config.dns['fake-ip-filter']=[];
   assert.equal((await inspect(state,sync,3)).status,'runtime-mismatch');
 });
+
+test('OpenVPN zones follow interface changes without widening terminal or browser matches', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vpn-reconnect-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const settings = path.join(root, 'smart-routing-state', 'settings.json');
+  fs.mkdirSync(path.dirname(settings));
+  const state = {phase: 'ready', selection: {client: 'verge', root}, tun: {device: 'utun1'}, ports: {http: 17890}};
+  let config = {rules: ['MATCH,main'], proxies: [{name: 'main', type: 'ss'}]};
+  let applied = 0;
+  const router = {load: () => ({}), controller: () => {}, apply: async (_, __, args) => {
+    config = engine.apply(config, args);
+    fs.writeFileSync(settings, JSON.stringify(args));
+    applied++;
+  }};
+  const zones = {domains: ['.corp.example.test'], dnsOnly: ['.dns.example.test']};
+  const sync = devices => vpn.synchronize(state, [], router, zones, async () => devices);
+  const nodes = () => config.proxies.filter(p => p.name === engine.vpnOutbound);
+  await sync(['utun8']);
+  const provider = 'smart-routing-openvpn';
+  assert.deepEqual(Array.from(config['rule-providers'][provider].payload), zones.domains);
+  assert(config.rules.indexOf('RULE-SET,' + provider + ',' + engine.vpnOutbound) <
+    config.rules.indexOf('RULE-SET,smart-routing-private,DIRECT'));
+  assert.equal(nodes()[0]['interface-name'], 'utun8');
+  assert.equal(context.variables(state, {noProxy: ['localhost']}).NO_PROXY, 'localhost');
+  await sync(['utun8']);
+  assert.equal(applied, 1);
+  await sync(['utun12']);
+  assert.equal(nodes().length, 1);
+  assert.equal(nodes()[0]['interface-name'], 'utun12');
+  for (const devices of [[], ['utun1'], ['utun8', 'utun12']]) {
+    await sync(devices);
+    assert.equal(nodes().length, 0);
+    assert.equal(config['rule-providers'][provider], undefined);
+    assert(config.rules.includes('MATCH,main'));
+  }
+});
+
+test('a subscription node with the OpenVPN outbound name is preserved', () => {
+  const config = {rules: ['MATCH,main'], proxies: [{name: 'main', type: 'ss'}, {name: engine.vpnOutbound, type: 'direct'}]};
+  assert.throws(() => engine.apply(config, {vpnZones: {domains: ['.example.test']}, vpnInterface: 'utun10'}), /collision/);
+  assert.equal(config.proxies.length, 2);
+});
+
+test('OpenVPN discovery accepts only connected OpenVPN Connect services with known interfaces', async () => {
+  const {openVPNInterfaces} = require(scripts + '/intranet-doctor.cjs');
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const service = '* (Connected) ' + id + ' VPN (org.openvpn.client.app)';
+  const list = [service, service.replace('Connected', 'Disconnected'),
+    service.replace('org.openvpn.client.app', 'io.tailscale.ipn.macos')].join('\n');
+  const queries = [];
+  const cmd = async (_, args) => {
+    queries.push(args);
+    return args[1] === 'list' ? list : 'Connected\n  InterfaceName : utun12\n';
+  };
+  assert.deepEqual(await openVPNInterfaces(cmd), ['utun12']);
+  assert.equal(queries.length, 2);
+  assert.deepEqual(await openVPNInterfaces(async (_, args) => args[1] === 'list' ? list : null), []);
+});
