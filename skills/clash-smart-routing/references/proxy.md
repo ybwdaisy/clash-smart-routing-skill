@@ -88,7 +88,7 @@ proxy check --gui
 
 ### Chrome 上外网正常，内网 Git 经系统代理返回 502
 
-在 Clash Verge/Rev、公司 OpenVPN 同时开启时，先运行 `proxy doctor http://git.corp.example.test`，换成实际服务地址。若系统 DNS 的所有地址都经已连接的 OpenVPN 网卡、直连服务有响应、强制经过本地代理却失败，按以下步骤处理。端口和网卡编号以本机输出为准。
+在 Clash Verge/Rev、公司 OpenVPN 同时开启时，先运行 `proxy doctor http://git.corp.example.test`，换成实际服务地址。若系统 DNS 的所有地址都经已连接的 OpenVPN 网卡、直连服务有响应、强制经过本地代理却失败，若公司按域名后缀划分内网，先用下一节的 `proxy intranet add .corp.example.test`，再用原命令和浏览器复测。只有需要单独绕过某个服务时才按以下步骤处理。端口和网卡编号以本机输出为准。
 
 1. **浏览器**　在 Verge 的「设置 → 系统代理」打开绕过设置，先记下全部现有项。启用自定义列表，保留原有项并追加已验证的主机，保存到 Verge。如果公司确认一个域的**所有子域**都应走 VPN，可填 `*.corp.example.test`；根域保留原有策略。用 `scutil --proxy` 核对生效项。仅修改网络服务的临时值，可能在 Verge 下次启动时被覆盖。
 2. **终端**　运行 `proxy intranet bypass add http://git.corp.example.test`。命令重新验证两条路径和 OpenVPN 网卡，然后只把输入的主机名写入已有的 `noProxy` 列表。匹配细节取决于程序，例如 curl 也会匹配这个主机名之下的子域。新开终端或运行 `proxy on` 生效。撤销用 `proxy intranet bypass remove git.corp.example.test`；浏览器绕过项在 Verge 里单独撤销。
@@ -119,6 +119,10 @@ proxy doctor http://git.example.com
 如果已有根域规则，先添加前导点规则，再移除旧项（例如 `proxy intranet remove example.com`）。两个条目共存时根域仍匹配。升级 Skill 后先按安装章节手动运行一次 `proxy setup`，让后台管理器载入新版校验。
 
 对纯域名，Skill 会为 Clash 生成 `+.example.com`，将匹配域名排除出 Fake-IP，并在 Clash 内使用 `DIRECT`。这两个 JSON 后缀字段不接受 `*.example.com`。直接编写 Mihomo 域名集合或 Fake-IP 过滤规则时，原生 `*.example.com` 只匹配一层，`.example.com` 匹配各级子域，`+.example.com` 同时包含根域和各级子域。[Mihomo 域名通配符](https://wiki.metacubex.one/handbook/syntax/#域名通配符)
+
+在 macOS 上连接一个 OpenVPN Connect 隧道后，Verge/Rev 后台从系统读取它的实际接口，为直连后缀生成专用直连出站。终端和浏览器经 Clash 访问时，都在内核按域名匹配；浏览器已有系统绕过项时由 macOS 路由。接口号变化或断开后后台会重新同步。没有唯一可识别的 OpenVPN Connect 隧道时沿用原有 DIRECT 路径。
+
+用未单独加过的子域执行 `curl -I https://app.corp.example.test`，再用 Chrome 打开同一地址。`proxy status --json` 中的 `vpnIntranet.vpnInterface` 显示已同步的 OpenVPN 接口。
 
 `--dns-only` 沿用已有连接策略。两类后缀都不会自动扩大 `NO_PROXY`。
 

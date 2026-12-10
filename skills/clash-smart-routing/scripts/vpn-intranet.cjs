@@ -145,7 +145,7 @@ function prepareCandidate(config, desired, previous = {}, subscription = {}, zon
   };
 }
 
-async function synchronize(state, sources, router, zones) {
+async function synchronize(state, sources, router, zones, discoverInterfaces) {
   const applied = appliedSettings(state);
   const current = applied.vpnHosts ?? {};
   const appliedZones = applied.vpnZones ?? desiredZones();
@@ -156,11 +156,13 @@ async function synchronize(state, sources, router, zones) {
   if (state.phase !== 'ready' || state.selection?.client !== 'verge') return {status: 'waiting-for-verge'};
   const desired = desiredHosts(sources);
   const nextZones = desiredZones(zones);
-  const changed = JSON.stringify(desired) !== JSON.stringify(current) ||
+  const interfaces = nextZones.domains.length && discoverInterfaces ? await discoverInterfaces() : [];
+  const vpnInterface = interfaces.length === 1 && interfaces[0] !== state.tun?.device ? interfaces[0] : null;
+  const changed = vpnInterface !== (applied.vpnInterface ?? null) || JSON.stringify(desired) !== JSON.stringify(current) ||
     JSON.stringify(nextZones) !== JSON.stringify(appliedZones);
   if (changed) {
     const ctx = router.load(state.selection.root);
-    await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones});
+    await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones, vpnInterface});
   }
   const hostCount = Object.keys(desired).length;
   const zoneCount = new Set([...nextZones.domains, ...nextZones.dnsOnly]).size;
@@ -180,7 +182,7 @@ function runtimeInspector(router, now = Date.now) {
     // A controller-only reload need not touch the filesystem or restart the GUI.
     if (!sync.changed && key === previousKey && now() - checkedAt < 300000) return previousResult;
     const ctx = router.load(state.selection.root);
-    const {vpnHosts = {}, vpnZones = {}} = appliedSettings(state);
+    const {vpnHosts = {}, vpnZones = {}, vpnInterface} = appliedSettings(state);
     const hosts = Object.keys(vpnHosts);
     const suffixes = list => (list ?? []).map(engine.zonePattern);
     const domains = hosts.concat(suffixes(vpnZones.domains));
@@ -197,8 +199,16 @@ function runtimeInspector(router, now = Date.now) {
     const live = rules.rules?.[position];
     const liveMatches = live?.type === 'RuleSet' && live.payload === provider &&
       live.proxy === 'DIRECT' && !live.extra?.disabled && providers.providers?.[provider]?.ruleCount > 0;
-    previousResult = {status: diskMatches && liveMatches ? 'configured' : 'runtime-mismatch',
-      entries: sync.entries, zones: sync.zones, serviceVerified: false};
+    const vpnProvider = engine.prefix + 'openvpn';
+    const vpnIndex = ctx.config.rules?.indexOf('RULE-SET,' + vpnProvider + ',' + engine.vpnOutbound);
+    const vpnRule = rules.rules?.[vpnIndex];
+    const vpnMatches = !vpnInterface || (ctx.config.proxies?.some(p => p.name === engine.vpnOutbound &&
+      p.type === 'direct' && p['interface-name'] === vpnInterface) &&
+      suffixes(vpnZones.domains).every(name => ctx.config['rule-providers']?.[vpnProvider]?.payload?.includes(name)) &&
+      vpnIndex < position && vpnRule?.type === 'RuleSet' && vpnRule.payload === vpnProvider &&
+      vpnRule.proxy === engine.vpnOutbound && !vpnRule.extra?.disabled && providers.providers?.[vpnProvider]?.ruleCount > 0);
+    previousResult = {status: diskMatches && liveMatches && vpnMatches ? 'configured' : 'runtime-mismatch',
+      entries: sync.entries, zones: sync.zones, ...(vpnInterface ? {vpnInterface} : {}), serviceVerified: false};
     previousKey = key;
     checkedAt = now();
     return previousResult;

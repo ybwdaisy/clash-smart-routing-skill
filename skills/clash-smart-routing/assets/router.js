@@ -2,6 +2,7 @@
 var SmartRouting = (function () {
   var PREFIX = "smart-routing-";
   var GROUP = "Smart Routing · Proxy";
+  var VPN = "Smart Routing · OpenVPN";
   var BASE = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/";
   var SOURCES = {
     ai: "geosite/category-ai-!cn.mrs",
@@ -81,6 +82,24 @@ var SmartRouting = (function () {
     var zones = settings.vpnZones || {};
     function suffixPattern(domain) { return "+." + domain; }
     var directZones = (zones.domains || []).map(zonePattern);
+    // curl cannot express descendants-only in NO_PROXY. Keep the domain intact
+    // until Mihomo matches it, then bind just this outbound to OpenVPN.
+    var vpnProvider = PREFIX + "openvpn";
+    var nodes = config.proxies || [];
+    var owned = oldProviders[PREFIX + "ai"] && oldProviders[vpnProvider] && oldProviders[vpnProvider].type === "inline" &&
+      (config.rules || []).indexOf("RULE-SET," + vpnProvider + "," + VPN) >= 0;
+    if (owned) {
+      nodes = nodes.filter(function (p) { return !(p.name === VPN && p.type === "direct"); });
+      config.proxies = nodes;
+    }
+    var vpnInterface = settings.vpnInterface;
+    if (directZones.length && vpnInterface) {
+      if (!/^utun[0-9]+$/.test(vpnInterface)) throw new Error("Invalid OpenVPN interface");
+      if (nodes.concat(groups).some(function (p) { return p.name === VPN; }))
+        throw new Error("Reserved OpenVPN outbound name collision");
+      config.proxies = nodes.concat([{name: VPN, type: "direct", "interface-name": vpnInterface}]);
+      providers[vpnProvider] = {type: "inline", behavior: "domain", payload: directZones};
+    }
     var exclusions = vpnNames.concat(directZones, (zones.dnsOnly || []).map(zonePattern));
     if (exclusions.length) {
       config.dns = config.dns || {};
@@ -109,6 +128,7 @@ var SmartRouting = (function () {
       rule("private", "DIRECT"), rule("lan-domain", "DIRECT"), rule("lan-ip", "DIRECT"),
       rule("baidu", "DIRECT"), rule("icloud", "DIRECT"), rule("apple-dev", "DIRECT"), rule("apple-update", "DIRECT"),
       rule("download-apple-cn", "DIRECT"), rule("download-microsoft-cn", "DIRECT")];
+    if (providers[vpnProvider]) priority.splice(4, 0, rule("openvpn", VPN));
     // Domestic classification must beat subscription proxy decisions, not just MATCH.
     // Otherwise a broad subscription proxy rule can consume GB of domestic traffic.
     config.rules = priority.concat([rule("cn-domain", "DIRECT"), rule("cn-ip", "DIRECT")],
@@ -116,5 +136,5 @@ var SmartRouting = (function () {
     config.mode = "rule";
     return config;
   }
-  return {apply: apply, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
+  return {apply: apply, vpnOutbound: VPN, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
 })();
