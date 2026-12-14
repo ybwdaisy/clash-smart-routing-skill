@@ -35,6 +35,7 @@ var SmartRouting = (function () {
     if (!exists) throw new Error("Main proxy selector is missing: " + target);
     return target;
   }
+  function bindingName(via) { return "Smart Routing · VPN · " + via; }
   function zonePattern(domain) { return domain.charAt(0) === "." ? domain : "+." + domain; }
   function apply(config, settings) {
     settings = settings || {};
@@ -92,6 +93,17 @@ var SmartRouting = (function () {
       nodes = nodes.filter(function (p) { return !(p.name === VPN && p.type === "direct"); });
       config.proxies = nodes;
     }
+    var originalRules = config.rules;
+    var ownedNodes = {};
+    originalRules.forEach(function (line) {
+      var match = /^RULE-SET,(smart-routing-vpn-[0-9]+),(Smart Routing · VPN · (?:openvpn|ruijie|tailscale))$/.exec(line);
+      if (match && oldProviders[PREFIX + "ai"] && oldProviders[match[1]] && oldProviders[match[1]].type === "inline")
+        ownedNodes[match[2]] = true;
+    });
+    if (Object.keys(ownedNodes).length) {
+      nodes = nodes.filter(function (node) { return !(node.type === "direct" && ownedNodes[node.name]); });
+      config.proxies = nodes;
+    }
     var vpnInterface = settings.vpnInterface;
     if (directZones.length && vpnInterface) {
       if (!/^utun[0-9]+$/.test(vpnInterface)) throw new Error("Invalid OpenVPN interface");
@@ -109,6 +121,33 @@ var SmartRouting = (function () {
       exclusions.forEach(function (entry) { if (filters.indexOf(entry) < 0) filters.push(entry); });
       config.dns["fake-ip-filter"] = filters;
     }
+    var bound = {};
+    var vpnRules = (settings.vpnBindings || []).map(function (binding, index) {
+      var key = PREFIX + "vpn-" + index;
+      var pattern = zonePattern(binding.zone);
+      var target = "REJECT";
+      if (directZones.indexOf(pattern) < 0) throw new Error("Unknown VPN zone");
+      providers[key] = {type: "inline", behavior: "domain", payload: [pattern]};
+      if (binding.device) {
+        if (!/^utun[0-9]+$/.test(binding.device)) throw new Error("Invalid VPN interface");
+        target = bindingName(binding.via);
+        if (!bound[target]) {
+          if (nodes.concat(groups).some(function (p) { return p.name === target; }))
+            throw new Error("Reserved VPN outbound name collision");
+          bound[target] = binding.device;
+          nodes = nodes.concat([{name: target, type: "direct", "interface-name": binding.device}]);
+          config.proxies = nodes;
+        }
+        if (bound[target] !== binding.device) throw new Error("Conflicting VPN interfaces");
+        if (binding.dns) {
+          var policy = config.dns["nameserver-policy"] || {};
+          if (policy[pattern] && policy[pattern] !== binding.dns) throw new Error("Conflicting VPN DNS policy");
+          policy[pattern] = binding.dns;
+          config.dns["nameserver-policy"] = policy;
+        }
+      }
+      return "RULE-SET," + key + "," + target;
+    });
     if (vpnNames.length) {
       if (config.dns["use-hosts"] === false) throw new Error("VPN intranet mappings require use-hosts");
       config.hosts = config.hosts || {};
@@ -128,6 +167,7 @@ var SmartRouting = (function () {
       rule("private", "DIRECT"), rule("lan-domain", "DIRECT"), rule("lan-ip", "DIRECT"),
       rule("baidu", "DIRECT"), rule("icloud", "DIRECT"), rule("apple-dev", "DIRECT"), rule("apple-update", "DIRECT"),
       rule("download-apple-cn", "DIRECT"), rule("download-microsoft-cn", "DIRECT")];
+    priority = priority.slice(0, 4).concat(vpnRules, priority.slice(4));
     if (providers[vpnProvider]) priority.splice(4, 0, rule("openvpn", VPN));
     // Domestic classification must beat subscription proxy decisions, not just MATCH.
     // Otherwise a broad subscription proxy rule can consume GB of domestic traffic.
@@ -136,5 +176,5 @@ var SmartRouting = (function () {
     config.mode = "rule";
     return config;
   }
-  return {apply: apply, vpnOutbound: VPN, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
+  return {apply: apply, bindingName: bindingName, vpnOutbound: VPN, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
 })();

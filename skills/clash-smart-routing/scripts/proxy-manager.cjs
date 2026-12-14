@@ -51,6 +51,7 @@ async function run(){
  const stopSignal=()=>{stopping=true;trigger()};process.on('SIGTERM',stopSignal);process.on('SIGINT',stopSignal);
  const monitor=require('./routing-monitor.cjs'),vpn=require('./vpn-intranet.cjs');
  const inspectVPN=vpn.runtimeInspector(router);
+ const bridge=require('./multi-vpn.cjs');
  const {openVPNInterfaces}=require('./intranet-doctor.cjs');
  let vpnStatus, vpnRetryAfter=0, vpnRevision=0;
  const workers=Object.fromEntries([['recovery','node-watchdog.cjs'],['learning','routing-monitor.cjs']].map(([kind,script])=>[kind,new follow.Follower({
@@ -78,9 +79,14 @@ async function run(){
    });
    const config=context.settings();
    if(config.noProxyHostsFile)addWatch(path.dirname(config.noProxyHostsFile),name=>!name||name===path.basename(config.noProxyHostsFile));
+   addWatch(bridge.directory(),name=>name==='routes.json');
    if(Date.now()>=vpnRetryAfter){
-    try{const sync=await vpn.synchronize(state,config.vpnIntranetSources,router,config.vpnIntranetZones,openVPNInterfaces);
-     vpnStatus=await inspectVPN(state,sync,vpnRevision)}
+    try{
+     const external=bridge.snapshot();
+     const sync=await vpn.synchronize(state,config.vpnIntranetSources,router,config.vpnIntranetZones,openVPNInterfaces,external);
+     vpnStatus=await inspectVPN(state,sync,vpnRevision);
+     if(external?.stale)vpnStatus={...vpnStatus,status:'stale'};
+    }
     catch{vpnStatus={status:'sync-failed'};vpnRetryAfter=Date.now()+60000}
    }
    const values=context.variables(state,config),encoded=JSON.stringify(values);let environment=context.read('runtime.json')?.launchd||null;

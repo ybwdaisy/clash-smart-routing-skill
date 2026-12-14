@@ -154,6 +154,7 @@ async function settingsFor(ctx, api, args) {
     if (Object.hasOwn(updates, 'vpnHosts')) throw Error('Configure vpnIntranetSources instead of setting managed vpnHosts directly');
     if (Object.hasOwn(updates, 'vpnZones')) throw Error('Configure vpnIntranetZones instead of setting managed vpnZones directly');
     if (Object.hasOwn(updates, 'vpnInterface')) throw Error('The OpenVPN interface is discovered automatically');
+    if (Object.hasOwn(updates, 'vpnBindings')) throw Error('Multi VPN bindings are managed');
     Object.assign(settings, updates);
   }
   // Legacy node preferences must not create an AI route independent of the UI selection.
@@ -245,6 +246,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const settings = await settingsFor(ctx, api, args);
   if (args.vpnHosts !== undefined) settings.vpnHosts = args.vpnHosts;
   if (args.vpnZones !== undefined) settings.vpnZones = args.vpnZones;
+  if (args.vpnBindings !== undefined) settings.vpnBindings = args.vpnBindings;
   if (args.vpnInterface !== undefined) settings.vpnInterface = args.vpnInterface;
   const stateFile = path.join(ctx.stateDir, 'state.json');
   const oldState = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null;
@@ -253,7 +255,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   if (!oldState && currentScript.startsWith(MARKER)) throw Error('Managed script found without its backup; recover state before overwriting');
   const previous = oldState ? fs.readFileSync(oldState.originalScript, 'utf8') : currentScript;
   const clean = clone(ctx.config);
-  const vpnOwnership = require('./vpn-intranet.cjs').prepareCandidate(clean, settings.vpnHosts ?? {}, oldState?.vpnOwnership, ctx.subscription, settings.vpnZones);
+  const vpnOwnership = require('./vpn-intranet.cjs').prepareCandidate(clean, settings.vpnHosts ?? {}, oldState?.vpnOwnership, ctx.subscription, settings.vpnZones, settings.vpnBindings);
   const candidate = engine.apply(clean, settings);
   const learnedFile = path.join(ctx.stateDir, 'learned.yaml');
   if (settings.monitorEnabled && !fs.existsSync(learnedFile)) io.write(learnedFile, 'payload: []\n');
