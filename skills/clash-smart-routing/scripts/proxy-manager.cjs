@@ -52,6 +52,7 @@ async function run(){
  const monitor=require('./routing-monitor.cjs'),vpn=require('./vpn-intranet.cjs');
  const inspectVPN=vpn.runtimeInspector(router);
  const bridge=require('./multi-vpn.cjs');
+ let multiVpnBridge=bridge.acknowledgement(null);
  const {openVPNInterfaces}=require('./intranet-doctor.cjs');
  let vpnStatus, vpnRetryAfter=0, vpnRevision=0;
  const workers=Object.fromEntries([['recovery','node-watchdog.cjs'],['learning','routing-monitor.cjs']].map(([kind,script])=>[kind,new follow.Follower({
@@ -86,8 +87,9 @@ async function run(){
      const sync=await vpn.synchronize(state,config.vpnIntranetSources,router,config.vpnIntranetZones,openVPNInterfaces,external);
      vpnStatus=await inspectVPN(state,sync,vpnRevision);
      if(external?.stale)vpnStatus={...vpnStatus,status:'stale'};
+     multiVpnBridge=bridge.acknowledgement(external,vpnStatus);
     }
-    catch{vpnStatus={status:'sync-failed'};vpnRetryAfter=Date.now()+60000}
+    catch{multiVpnBridge=bridge.acknowledgement(null);vpnStatus={status:'sync-failed'};vpnRetryAfter=Date.now()+15000}
    }
    const values=context.variables(state,config),encoded=JSON.stringify(values);let environment=context.read('runtime.json')?.launchd||null;
    try{if(lastEnv!==encoded||Date.now()-lastAudit>=60000){environment=context.syncLaunchd(values);lastAudit=Date.now();if(environment.ok)lastEnv=encoded}}
@@ -96,7 +98,7 @@ async function run(){
    for(const worker of Object.values(workers))await worker.tick();
    const workerStates=Object.fromEntries(Object.entries(workers).map(([kind,w])=>[kind,{enabled:config[kind==='recovery'?'recoveryEnabled':'learningEnabled']&&!(kind==='learning'&&state.capabilities?.learning===false),reason:kind==='learning'&&state.capabilities?.learning===false?'native-app-managed-configuration':null,pid:w.current?.child.pid||null,root:w.current?.selection.root||null}]));
    // Do not export saved launchd baseline values or controller credentials in runtime/status.
-   context.write('runtime.json',{...state,managerPid:process.pid,eventMode,metrics:{...metrics},workers:workerStates,vpnIntranet:vpnStatus,launchd:environment?{ok:environment.ok,conflict:!!environment.conflict,error:environment.error}:null,updatedAt:new Date().toISOString()});
+   context.write('runtime.json',{...state,managerPid:process.pid,eventMode,metrics:{...metrics},workers:workerStates,vpnIntranet:vpnStatus,multiVpnBridge,launchd:environment?{ok:environment.ok,conflict:!!environment.conflict,error:environment.error}:null,updatedAt:new Date().toISOString()});
    if(stopping)break;
    if(!queued)await new Promise(yes=>{const timer=setTimeout(yes,delayFor(state,startingSince));wake=()=>{clearTimeout(timer);yes()}});wake=null;
   }

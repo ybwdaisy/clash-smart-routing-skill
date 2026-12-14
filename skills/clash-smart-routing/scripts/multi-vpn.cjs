@@ -11,8 +11,18 @@ function directory() {
   return process.env.MULTI_VPN_HOME || path.join(path.dirname(base()),'multi-vpn');
 }
 
+// The optional CLI is separate from the snapshot consumer. An orphaned
+// snapshot must not intercept normal proxy commands or be used to run a file.
 function active() {
-  return fs.existsSync(path.join(directory(),'routes.json'));
+  try {return !!snapshot() && !!installedCLI();} catch {return false;}
+}
+
+function acknowledgement(data,status) {
+  const ready=data && !data.stale && status?.status==='configured' &&
+    JSON.stringify(status.bindings)===JSON.stringify(data.bindings);
+  const fingerprint=ready?require('node:crypto').createHash('sha256')
+    .update(JSON.stringify([data.bindings,data.hosts,data.zones.dnsOnly])).digest('hex'):null;
+  return {version:1,fingerprint};
 }
 
 function decode(data, now = Date.now()) {
@@ -51,14 +61,19 @@ function manages(host, data) {
     host.endsWith(zone) : host === zone || host.endsWith('.'+zone)) ?? false;
 }
 
-function forward(args) {
+function installedCLI() {
   const bin = path.join(os.homedir(),'.local/bin/vpn');
   const stat = fs.lstatSync(bin);
   if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o022) ||
       !fs.readFileSync(bin,'utf8').startsWith('#!/bin/sh\n# Managed by multi-vpn-skill\n'))
     throw Error('Cannot identify the installed vpn CLI');
+  return bin;
+}
+
+function forward(args) {
+  const bin=installedCLI();
   const result = require('node:child_process').spawnSync(bin,args,{encoding:'utf8',timeout:30000});
   if (result.status !== 0) throw Error(result.stderr?.trim() || 'vpn failed');
   return args.includes('--json') ? JSON.parse(result.stdout) : result.stdout.trim();
 }
-module.exports = {directory,active,decode,snapshot,manages,forward};
+module.exports = {directory,active,acknowledgement,decode,snapshot,manages,forward};

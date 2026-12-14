@@ -4,7 +4,7 @@
 
 支持 **Clash Verge / Rev（Mihomo）**、**macOS FlClash**、**原生 macOS Clash（`com.hako.network`，试验适配）**，以及 **Shadowrocket 配置生成**。需自备节点订阅，支持不同厂商；原订阅文件保留，本地分流规则优先执行。
 
-**多家公司 VPN**　可选安装 [Multi VPN Skill](https://github.com/ybwdaisy/multi-vpn-skill)。在 macOS Verge/Rev 中，`vpn add .corp.example --via openvpn` 和 `vpn add .office.example --via ruijie` 分别绑定两个公司的子域。原有 `proxy intranet` 用户可以继续使用现有配置。[迁移与验证](skills/clash-smart-routing/references/proxy.md#multi-vpn)
+**多家公司 VPN**　本工具可以单独使用，保留现有单 OpenVPN 配置。仅解决锐捷全隧道与 Verge TUN 冲突时，可单独使用 [Multi VPN Skill](https://github.com/ybwdaisy/multi-vpn-skill)。两个工具同时运行时自动协作。在 macOS Verge/Rev 中，`vpn add .corp.example --via openvpn` 和 `vpn add .office.example --via ruijie` 分别绑定两个公司的子域。原有 `proxy intranet` 用户可以继续使用现有配置。[迁移与验证](skills/clash-smart-routing/references/proxy.md#multi-vpn)
 
 ## 交给 AI 助手配置
 

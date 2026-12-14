@@ -100,11 +100,15 @@ Tailscale 也在运行时，可以同时开启 Verge 系统代理与 TUN。若�
 
 ## 多家公司 VPN（macOS Verge/Rev）
 
-先更新本 Skill 并加载新版管理器，再安装 [Multi VPN](https://github.com/ybwdaisy/multi-vpn-skill)。连接原 VPN 后，用真实服务替换示例地址，运行 Multi VPN 的 `node scripts/vpn.cjs setup --verify https://portal.corp.example`。已有后缀按 OpenVPN 迁移；旧的 hosts 和 frpc 来源、仅 DNS 后缀同时导入。新公司使用 `vpn add .office.example --via ruijie`，也可用 `--probe git.office.example` 按系统路由判断。
+只需要代理分流与终端、GUI 同步时，单装本工具即可。只需要解决锐捷与 Clash Verge TUN 的冲突时，单装支持独立模式的 Multi VPN，按其说明开启 `vpn tun on`。两者无需安装在相邻目录。
+
+从已有 `proxy intranet` 迁移时，先更新本 Skill 并加载新版管理器，再安装 [Multi VPN](https://github.com/ybwdaisy/multi-vpn-skill)。连接原 VPN 后，用真实服务替换示例地址，运行 Multi VPN 的 `node scripts/vpn.cjs setup --verify https://portal.corp.example`。已有后缀按 OpenVPN 迁移；旧的 hosts 和 frpc 来源、仅 DNS 后缀同时导入。新公司使用 `vpn add .office.example --via ruijie`，也可用 `--probe git.office.example` 按系统路由判断。
 
 Multi VPN 将绑定写入私有版本化规则文件。Clash 管理器负责验证和热加载。各级子域按更具体的后缀优先匹配，根域是否包含由前导点决定。断开或快照过期后，受管后缀在下次成功同步时命中 REJECT。检查 `vpn status`、`proxy status --json` 的 bindings 以及实际浏览器和终端请求。macOS 系统代理绕过和手工 NO_PROXY 优先由操作系统处理。
 
-有快照时，`proxy intranet list/add/remove` 和 `proxy doctor <地址>` 转给 vpn。精确 bypass 和旧版 JSON 诊断继续可用。卸载 Multi VPN 后，旧配置自动接回。未安装 Multi VPN 时沿用以下单 OpenVPN 流程。
+联动时，管理器把已核验的快照指纹写入私有运行状态。绑定、hosts 或仅 DNS 的后缀变化后，Multi VPN 等待新指纹，再按需启用临时 TUN。可用 `vpn tun status` 核对，`bridge` 表示联动，`standalone` 表示独立，`waiting-rules` 表示规则尚未核验。系统代理可用不能证明 TUN 已开启。
+
+快照有效且本机有受管 vpn 命令时，`proxy intranet list/add/remove` 和 `proxy doctor <地址>` 转给 vpn。精确 bypass 和旧版 JSON 诊断继续可用。卸载 Multi VPN 后，旧配置自动接回。未安装 Multi VPN 时沿用以下单 OpenVPN 流程。
 
 <a id="vpn-intranet-zones"></a>
 

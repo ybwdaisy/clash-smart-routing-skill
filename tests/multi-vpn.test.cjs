@@ -70,3 +70,17 @@ test('only managed targets delegate diagnostics; apex and unrelated hosts keep t
   assert(!bridge.manages('other.test',data));
   assert(!bridge.manages('badcorp.test',data));
 });
+
+test('advertise the bridge without acknowledging unverified, stale or mismatched rules',()=>{
+  const data=bridge.decode(fixture(),110);
+  const status={status:'configured',bindings:data.bindings};
+  const ack=bridge.acknowledgement(data,status);
+  assert.equal(ack.version,1);
+  assert.match(ack.fingerprint,/^[0-9a-f]{64}$/);
+  for(const v of [null,{...data,stale:true},{...data,bindings:[]}])
+    assert.equal(bridge.acknowledgement(v,status).fingerprint,null);
+  assert.equal(bridge.acknowledgement(data,{...status,status:'runtime-mismatch'}).fingerprint,null);
+  for(const changed of [{...data,hosts:{'git.test':'10.0.0.1'}},{...data,zones:{dnsOnly:[]}}])
+    assert.notEqual(bridge.acknowledgement(changed,status).fingerprint,ack.fingerprint);
+  assert.deepEqual(bridge.acknowledgement(bridge.decode(fixture(),120),status),ack);
+});
