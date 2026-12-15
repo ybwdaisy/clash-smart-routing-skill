@@ -37,6 +37,34 @@ var SmartRouting = (function () {
   }
   function bindingName(via) { return "Smart Routing · VPN · " + via; }
   function zonePattern(domain) { return domain.charAt(0) === "." ? domain : "+." + domain; }
+  // A VPN suffix may include public sites. Only a fresh, unambiguous
+  // disconnect can fall through, and only for a resolved public destination.
+  function vpnProviderFor(bindings, index) {
+    var b = bindings[index], zone = b.zone, apex = zone.replace(/^\./, "");
+    var conditions = ["DOMAIN-SUFFIX," + apex];
+    if (zone !== apex) conditions.push("NOT,((DOMAIN," + apex + "))");
+    // A disconnected child must not be picked up by a broader VPN.
+    bindings.slice(0, index).forEach(function (child) {
+      var name = child.zone.replace(/^\./, "");
+      if (child.device || !child.offline || !(name === apex || name.endsWith("." + apex))) return;
+      if (child.zone === name) conditions.push("NOT,((DOMAIN-SUFFIX," + name + "))");
+      else conditions.push("NOT,((AND,((DOMAIN-SUFFIX," + name + "),(NOT,((DOMAIN," + name + "))))))");
+    });
+    if (!b.device && b.offline) {
+      var reserved = ["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16",
+        "172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.168.0.0/16","198.18.0.0/15",
+        "198.51.100.0/24","203.0.113.0/24","224.0.0.0/3","2001:db8::/32","2002::/16"];
+      var deny = reserved.map(function (cidr) {
+        return (cidr.indexOf(":") < 0 ? "IP-CIDR," : "IP-CIDR6,") + cidr;
+      });
+      // Unresolved names, ULA, link-local, loopback and other non-global IPv6.
+      deny.push("NOT,((OR,((IP-CIDR,0.0.0.0/0),(IP-CIDR6,2000::/3))))");
+      conditions.push("OR,((" + deny.join("),(") + "))");
+    } else if (conditions.length === (zone === apex ? 1 : 2)) {
+      return {type:"inline", behavior:"domain", payload:[zone === apex ? "+." + zone : zone]};
+    }
+    return {type:"inline", behavior:"classical", payload:["AND,((" + conditions.join("),(") + "))"]};
+  }
   function apply(config, settings) {
     settings = settings || {};
     if (!Array.isArray(config.rules)) throw new Error("A rule-based subscription is required");
@@ -127,7 +155,7 @@ var SmartRouting = (function () {
       var pattern = zonePattern(binding.zone);
       var target = "REJECT";
       if (directZones.indexOf(pattern) < 0) throw new Error("Unknown VPN zone");
-      providers[key] = {type: "inline", behavior: "domain", payload: [pattern]};
+      providers[key] = vpnProviderFor(settings.vpnBindings, index);
       if (binding.device) {
         if (!/^utun[0-9]+$/.test(binding.device)) throw new Error("Invalid VPN interface");
         target = bindingName(binding.via);
@@ -157,7 +185,7 @@ var SmartRouting = (function () {
         config.hosts[name] = vpnHosts[name];
       });
     }
-    providers[PREFIX + "lan-domain"] = {type: "inline", behavior: "domain", payload: ["+.localhost", "+.local", "+.lan", "+.internal"].concat(intranet.map(suffixPattern), vpnNames, directZones)};
+    providers[PREFIX + "lan-domain"] = {type: "inline", behavior: "domain", payload: ["+.localhost", "+.local", "+.lan", "+.internal"].concat(intranet.map(suffixPattern), vpnNames, settings.vpnBindings ? [] : directZones)};
     if (settings.monitorEnabled) providers[PREFIX + "learned"] = {
       type: "file", behavior: "classical", format: "yaml", path: "./smart-routing-state/learned.yaml"
     };
@@ -176,5 +204,5 @@ var SmartRouting = (function () {
     config.mode = "rule";
     return config;
   }
-  return {apply: apply, bindingName: bindingName, vpnOutbound: VPN, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
+  return {apply: apply, vpnProviderFor: vpnProviderFor, bindingName: bindingName, vpnOutbound: VPN, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
 })();

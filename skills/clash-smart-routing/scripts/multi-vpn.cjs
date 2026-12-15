@@ -32,12 +32,13 @@ function decode(data, now = Date.now()) {
   const zones = desiredZones({domains:data.bindings.map(b=>b.zone), dnsOnly:data.dnsOnly});
   const stale = Math.abs(now-data.generatedAt) > 45000;
   const seen = new Set();
-  const bindings = data.bindings.map(({zone,via,device,dns}) => {
+  const bindings = data.bindings.map(({zone,via,device,dns,offline}) => {
     if (!zones.domains.includes(zone) || seen.has(zone) || !['openvpn','ruijie','tailscale'].includes(via) ||
         (device !== null && (typeof device !== 'string' || !/^utun\d+$/.test(device))) ||
         (dns !== undefined && !net.isIP(dns))) throw Error('Invalid Multi VPN binding');
     seen.add(zone);
-    return {zone,via,device:stale ? null : device,...(dns ? {dns} : {})};
+    return {zone,via,device:stale ? null : device,...(dns ? {dns} : {}),
+      ...(!stale && device === null && offline === true ? {offline:true} : {})};
   }).sort((a,b)=>b.zone.length-a.zone.length || a.zone.localeCompare(b.zone));
   const hosts = Object.entries(data.hosts);
   if (hosts.length > 512 || hosts.some(([name,ip])=>name.startsWith('.') ||

@@ -207,7 +207,8 @@ function runtimeInspector(router, now = Date.now) {
     const diskMatches = needFilters.every(name => dns['fake-ip-filter']?.includes(name)) &&
       (!dns['fake-ip-filter-mode'] || dns['fake-ip-filter-mode'] === 'blacklist') &&
       hosts.every(name => ctx.config.hosts?.[name] === vpnHosts[name]) &&
-      domains.every(name => ctx.config['rule-providers']?.[provider]?.payload?.includes(name));
+      (vpnBindings ? hosts : domains).every(name => ctx.config['rule-providers']?.[provider]?.payload?.includes(name)) &&
+      (!vpnBindings || suffixes(vpnZones.domains).every(name => !ctx.config['rule-providers']?.[provider]?.payload?.includes(name)));
     const api = router.controller(ctx, {followActive: true, timeoutMs: 2500});
     const [rules, providers] = await Promise.all([api('GET', '/rules'), api('GET', '/providers/rules')]);
     const position = ctx.config.rules?.indexOf('RULE-SET,' + provider + ',DIRECT');
@@ -225,11 +226,13 @@ function runtimeInspector(router, now = Date.now) {
     const bindingsMatch = (vpnBindings || []).every((binding,index) => {
       const key = engine.prefix + 'vpn-' + index;
       const target = binding.device ? engine.bindingName(binding.via) : 'REJECT';
+      const expected = engine.vpnProviderFor(vpnBindings,index);
+      const saved = ctx.config['rule-providers']?.[key];
       const i = index + 4;
       const actual = rules.rules?.[i];
       return actual?.type === 'RuleSet' && actual.payload === key && actual.proxy === target &&
         !actual.extra?.disabled && providers.providers?.[key]?.ruleCount > 0 &&
-        ctx.config['rule-providers']?.[key]?.payload?.[0] === engine.zonePattern(binding.zone) &&
+        saved?.behavior === expected.behavior && JSON.stringify(saved.payload) === JSON.stringify(expected.payload) &&
         (!binding.device || ctx.config.proxies?.some(p => p.name === target &&
           p.type === 'direct' && p['interface-name'] === binding.device));
     });

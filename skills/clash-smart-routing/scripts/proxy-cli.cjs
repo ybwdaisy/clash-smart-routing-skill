@@ -15,7 +15,7 @@ function summary(s,brief=false){const lines=['当前客户端：'+(s.clientName|
  if(!brief && s.vpnIntranet && s.vpnIntranet.status!=='disabled'){
   const labels={'stale':'VPN 规则已过期，受管域名暂时拒绝访问','configured':'配置已应用，内网服务未验证','runtime-mismatch':'运行配置与内网设置不一致','waiting-for-verge':'等待 Clash Verge','sync-failed':'配置同步或核验失败'};
   for(const binding of s.vpnIntranet.bindings || [])
-   lines.push(binding.zone+' → '+binding.via+' · '+(binding.device || '不可用，已阻止'));
+   lines.push(binding.zone+' → '+binding.via+' · '+(binding.device || (binding.offline ? '已断开，公网按原规则，内网阻止' : '不可用，已阻止')));
   lines.push('内网：'+(labels[s.vpnIntranet.status]||'待核验')+'。可运行 proxy doctor <域名>');
  }
  if(!brief)lines.push('后台管理：'+(s.manager.running?'运行中':'未运行')+'；事件模式：'+s.eventMode,'旧 GUI/常驻进程不会被修改环境；必要时重新启动该 App。');return lines.join('\n');}

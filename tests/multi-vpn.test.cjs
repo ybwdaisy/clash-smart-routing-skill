@@ -84,3 +84,19 @@ test('advertise the bridge without acknowledging unverified, stale or mismatched
     assert.notEqual(bridge.acknowledgement(changed,status).fingerprint,ack.fingerprint);
   assert.deepEqual(bridge.acknowledgement(bridge.decode(fixture(),120),status),ack);
 });
+test('only fresh, explicitly offline zones can fall through to normal public rules',()=>{
+  const raw=fixture();
+  Object.assign(raw.bindings[1],{device:null,offline:true});
+  const data=bridge.decode(raw,110), out=apply(config(),data);
+  const providers=out['rule-providers'];
+  const rule=providers['smart-routing-vpn-0'];
+  assert.equal(rule.behavior,'classical');
+  assert.match(rule.payload[0],/IP-CIDR,172\.16\.0\.0\/12/);
+  assert.match(rule.payload[0],/IP-CIDR6,2000::\/3/);
+  assert.match(providers['smart-routing-vpn-1'].payload[0],/NOT,\(\(AND,/);
+  assert(!providers['smart-routing-lan-domain'].payload.includes('.corp.test'));
+  assert.equal(out.rules.at(-1),'MATCH,main');
+  assert.equal(apply(config(),bridge.decode(raw,50000))['rule-providers']['smart-routing-vpn-0'].behavior,'domain');
+  raw.bindings[1].device='utun3';
+  assert.equal(apply(config(),bridge.decode(raw,110)).rules[4],'RULE-SET,smart-routing-vpn-0,'+engine.bindingName('ruijie'));
+});
