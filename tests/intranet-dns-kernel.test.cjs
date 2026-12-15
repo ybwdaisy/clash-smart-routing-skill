@@ -85,3 +85,47 @@ test('Verge DNS suffix with split upstreams and a real service behind the local 
     }finally{child.kill('SIGTERM');await done;}
   }
 });
+
+test('offline child rejects private and unresolved targets, keeps public requests out of the parent VPN', {skip:!fs.existsSync(core)}, async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'offline-zone-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const port=await httpPort(), dns=await resolver(t,false);
+  const bindings=[{zone:'.dev.corp.test',via:'ruijie',device:null,offline:true},
+    {zone:'.corp.test',via:'openvpn',device:'utun1'}];
+  const cases=[
+    ['git.dev.corp.test','172.30.1.6','BLOCKED'],
+    ['fake.dev.corp.test','198.18.0.11','BLOCKED'],
+    ['aaa.dev.corp.test','fd00::1','BLOCKED'],
+    ['unknown.dev.corp.test',null,'BLOCKED'],
+    ['www.dev.corp.test','1.1.1.1','NORMAL'],
+    ['deep.www.dev.corp.test','2606:4700:4700::1111','NORMAL'],
+    ['dev.corp.test','10.0.0.1','PARENT'],
+    ['corp.test','10.0.0.2','NORMAL']
+  ];
+  // All exit paths terminate inside this fixture, including NORMAL.
+  const cfg={port,'allow-lan':false,'log-level':'info',ipv6:true,mode:'rule',tun:{enable:false},
+    dns:{enable:true,ipv6:true,'enhanced-mode':'redir-host',nameserver:[dns]},
+    hosts:Object.fromEntries(cases.filter(([,ip])=>ip).map(([h,ip])=>[h,ip])),
+    'proxy-groups':['BLOCKED','PARENT','NORMAL'].map(name=>({name,type:'select',proxies:['REJECT']})),
+    'rule-providers':{child:engine.vpnProviderFor(bindings,0),parent:engine.vpnProviderFor(bindings,1)},
+    rules:['RULE-SET,child,BLOCKED','RULE-SET,parent,PARENT','MATCH,NORMAL']};
+  const file=path.join(root,'config.json');
+  fs.writeFileSync(file,JSON.stringify(cfg));
+  const child=cp.spawn(core,['-d',root,'-f',file],{stdio:['ignore','pipe','pipe']});
+  const done=once(child,'exit');
+  let log='';
+  for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{log+=b;});
+  try{
+    for(let n=0;n<60 && !log.includes('proxy listening') && child.exitCode===null;n++)await sleep(50);
+    assert.equal(child.exitCode,null,log);
+    for(const [name,,expected] of cases){
+      await new Promise(resolve=>{
+        const req=http.request({host:'127.0.0.1',port,method:'HEAD',path:'http://'+name+'/',headers:{host:name}},
+          res=>{res.resume();resolve();});
+        req.setTimeout(3000,()=>req.destroy());req.on('error',resolve);req.end();
+      });
+      for(let n=0;n<25&&!log.includes(name+':80 ');n++)await sleep(20);
+      assert(log.split('\n').some(l=>l.includes(' '+name+':80 ')&&l.includes('using '+expected+'[')),name+' '+log);
+    }
+  }finally{child.kill('SIGTERM');await done;}
+});

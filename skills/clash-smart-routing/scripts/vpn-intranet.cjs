@@ -129,7 +129,7 @@ function bypassNames(applied, systemHosts, configuredNames) {
   return [...aliases].filter(name => !blocked.has(name.replace(/^\./, '')));
 }
 
-function prepareCandidate(config, desired, previous = {}, subscription = {}, zones = {}) {
+function prepareCandidate(config, desired, previous = {}, subscription = {}, zones = {}, bindings = []) {
   // Remove only values the previous application added. Preserve existing user mappings.
   for (const [name, address] of Object.entries(previous.hosts ?? {})) {
     if (config.hosts?.[name] === address && subscription.hosts?.[name] !== address) delete config.hosts[name];
@@ -138,31 +138,46 @@ function prepareCandidate(config, desired, previous = {}, subscription = {}, zon
   const subscriptionFilters = subscription.dns?.['fake-ip-filter'];
   if (Array.isArray(filters)) config.dns['fake-ip-filter'] = filters.filter(name =>
     !previous.filters?.includes(name) || (Array.isArray(subscriptionFilters) && subscriptionFilters.includes(name)));
+  const policy = config.dns?.['nameserver-policy'];
+  for (const [name, address] of Object.entries(previous.policy || {})) {
+    if (policy?.[name] === address && !Object.hasOwn(subscription.dns?.['nameserver-policy'] || {}, name))
+      delete policy[name];
+  }
+  const ownedPolicy = {};
+  for (const {zone,device,dns} of bindings || []) {
+    const pattern = engine.zonePattern(zone);
+    if (device && dns && !Object.hasOwn(policy || {},pattern)) ownedPolicy[pattern] = dns;
+  }
   const suffixes = [...(zones.domains ?? []), ...(zones.dnsOnly ?? [])].map(engine.zonePattern);
   return {
+    ...(Object.keys(ownedPolicy).length ? {policy:ownedPolicy} : {}),
     hosts: Object.fromEntries(Object.entries(desired).filter(([name]) => !Object.hasOwn(config.hosts ?? {}, name))),
     filters: [...new Set([...Object.keys(desired), ...suffixes])].filter(name => !config.dns?.['fake-ip-filter']?.includes(name))
   };
 }
 
-async function synchronize(state, sources, router, zones, discoverInterfaces) {
+async function synchronize(state, sources, router, zones, discoverInterfaces, external = null) {
   const applied = appliedSettings(state);
   const current = applied.vpnHosts ?? {};
   const appliedZones = applied.vpnZones ?? desiredZones();
   const entries = Object.keys(current).length;
   const hasZones = appliedZones.domains.length > 0 || appliedZones.dnsOnly.length > 0;
-  if ((sources === undefined && entries) || (zones === undefined && hasZones)) return {status: 'sync-failed', entries};
-  if (sources === undefined && zones === undefined) return {status: 'disabled'};
+  const legacy = !external && !applied.vpnBindings;
+  if (legacy && ((sources === undefined && entries) || (zones === undefined && hasZones))) return {status: 'sync-failed', entries};
+  if (legacy && sources === undefined && zones === undefined) return {status: 'disabled'};
   if (state.phase !== 'ready' || state.selection?.client !== 'verge') return {status: 'waiting-for-verge'};
-  const desired = desiredHosts(sources);
-  const nextZones = desiredZones(zones);
-  const interfaces = nextZones.domains.length && discoverInterfaces ? await discoverInterfaces() : [];
+  const desired = external?.hosts ?? desiredHosts(sources);
+  const nextZones = external?.zones ?? desiredZones(zones);
+  const vpnBindings = external?.bindings.map(binding =>
+    binding.device && binding.device === state.tun?.device ? {...binding,device:null} : binding) ?? null;
+  const interfaces = !external && nextZones.domains.length && discoverInterfaces ? await discoverInterfaces() : [];
   const vpnInterface = interfaces.length === 1 && interfaces[0] !== state.tun?.device ? interfaces[0] : null;
-  const changed = vpnInterface !== (applied.vpnInterface ?? null) || JSON.stringify(desired) !== JSON.stringify(current) ||
+  const changed = JSON.stringify(vpnBindings) !== JSON.stringify(applied.vpnBindings ?? null) ||
+    vpnInterface !== (applied.vpnInterface ?? null) || JSON.stringify(desired) !== JSON.stringify(current) ||
     JSON.stringify(nextZones) !== JSON.stringify(appliedZones);
   if (changed) {
     const ctx = router.load(state.selection.root);
-    await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones, vpnInterface});
+    await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones, vpnInterface, vpnBindings});
   }
   const hostCount = Object.keys(desired).length;
   const zoneCount = new Set([...nextZones.domains, ...nextZones.dnsOnly]).size;
@@ -182,7 +197,7 @@ function runtimeInspector(router, now = Date.now) {
     // A controller-only reload need not touch the filesystem or restart the GUI.
     if (!sync.changed && key === previousKey && now() - checkedAt < 300000) return previousResult;
     const ctx = router.load(state.selection.root);
-    const {vpnHosts = {}, vpnZones = {}, vpnInterface} = appliedSettings(state);
+    const {vpnHosts = {}, vpnZones = {}, vpnInterface, vpnBindings} = appliedSettings(state);
     const hosts = Object.keys(vpnHosts);
     const suffixes = list => (list ?? []).map(engine.zonePattern);
     const domains = hosts.concat(suffixes(vpnZones.domains));
@@ -192,7 +207,8 @@ function runtimeInspector(router, now = Date.now) {
     const diskMatches = needFilters.every(name => dns['fake-ip-filter']?.includes(name)) &&
       (!dns['fake-ip-filter-mode'] || dns['fake-ip-filter-mode'] === 'blacklist') &&
       hosts.every(name => ctx.config.hosts?.[name] === vpnHosts[name]) &&
-      domains.every(name => ctx.config['rule-providers']?.[provider]?.payload?.includes(name));
+      (vpnBindings ? hosts : domains).every(name => ctx.config['rule-providers']?.[provider]?.payload?.includes(name)) &&
+      (!vpnBindings || suffixes(vpnZones.domains).every(name => !ctx.config['rule-providers']?.[provider]?.payload?.includes(name)));
     const api = router.controller(ctx, {followActive: true, timeoutMs: 2500});
     const [rules, providers] = await Promise.all([api('GET', '/rules'), api('GET', '/providers/rules')]);
     const position = ctx.config.rules?.indexOf('RULE-SET,' + provider + ',DIRECT');
@@ -207,12 +223,25 @@ function runtimeInspector(router, now = Date.now) {
       suffixes(vpnZones.domains).every(name => ctx.config['rule-providers']?.[vpnProvider]?.payload?.includes(name)) &&
       vpnIndex < position && vpnRule?.type === 'RuleSet' && vpnRule.payload === vpnProvider &&
       vpnRule.proxy === engine.vpnOutbound && !vpnRule.extra?.disabled && providers.providers?.[vpnProvider]?.ruleCount > 0);
-    previousResult = {status: diskMatches && liveMatches && vpnMatches ? 'configured' : 'runtime-mismatch',
-      entries: sync.entries, zones: sync.zones, ...(vpnInterface ? {vpnInterface} : {}), serviceVerified: false};
+    const bindingsMatch = (vpnBindings || []).every((binding,index) => {
+      const key = engine.prefix + 'vpn-' + index;
+      const target = binding.device ? engine.bindingName(binding.via) : 'REJECT';
+      const expected = engine.vpnProviderFor(vpnBindings,index);
+      const saved = ctx.config['rule-providers']?.[key];
+      const i = index + 4;
+      const actual = rules.rules?.[i];
+      return actual?.type === 'RuleSet' && actual.payload === key && actual.proxy === target &&
+        !actual.extra?.disabled && providers.providers?.[key]?.ruleCount > 0 &&
+        saved?.behavior === expected.behavior && JSON.stringify(saved.payload) === JSON.stringify(expected.payload) &&
+        (!binding.device || ctx.config.proxies?.some(p => p.name === target &&
+          p.type === 'direct' && p['interface-name'] === binding.device));
+    });
+    previousResult = {status: diskMatches && liveMatches && vpnMatches && bindingsMatch ? 'configured' : 'runtime-mismatch',
+      entries: sync.entries, zones: sync.zones, ...(vpnInterface ? {vpnInterface} : {}), ...(vpnBindings ? {bindings:vpnBindings} : {}), serviceVerified: false};
     previousKey = key;
     checkedAt = now();
     return previousResult;
   };
 }
 
-module.exports = {desiredHosts, desiredZones, appliedSettings, bypassNames, prepareCandidate, synchronize, runtimeInspector};
+module.exports = {privateAddress, desiredHosts, desiredZones, appliedSettings, bypassNames, prepareCandidate, synchronize, runtimeInspector};
