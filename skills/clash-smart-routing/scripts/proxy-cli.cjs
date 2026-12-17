@@ -68,7 +68,8 @@ function intranet(args){
  });
 }
 async function main(argv){const args=[...argv],command=args.shift()||'on';
- if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|intranet|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy intranet list | add/remove <suffix> [--dns-only] (Multi VPN: add <suffix> --via openvpn|ruijie|tailscale)\nproxy intranet bypass add/remove <host or HTTP(S) origin>\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
+ if(command==='direct')return require('./proxy-direct.cjs').command(args);
+ if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|direct|intranet|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy direct list | add/remove <domain> (Verge/Rev, includes subdomains)\nproxy intranet list | add/remove <suffix> [--dns-only] (Multi VPN: add <suffix> --via openvpn|ruijie|tailscale)\nproxy intranet bypass add/remove <host or HTTP(S) origin>\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
  const bridge=require('./multi-vpn.cjs');
  if(command==='intranet'){
   if(bridge.active() && ['list','add','remove'].includes(args[0] || 'list'))
@@ -112,7 +113,7 @@ async function main(argv){const args=[...argv],command=args.shift()||'on';
  }
  if(command==='audit')return require('./traffic-audit.cjs').main(args);
  if(command==='export'&&args.shift()==='shadowrocket')return require('./shadowrocket.cjs').main(args);
- throw Error('Commands: setup, on, off, status, doctor, check, recover, plan, rollback, config, auto, monitor, env, exec, audit, export, uninstall');
+ throw Error('Commands: setup, on, off, status, direct, doctor, check, recover, plan, rollback, config, auto, monitor, env, exec, audit, export, uninstall');
 }
 if(require.main===module)main(process.argv.slice(2)).then(result=>{if(result!==undefined)console.log(typeof result==='string'?result:JSON.stringify(result,null,2))}).catch(e=>{console.error(e.message);process.exitCode=1});
 module.exports={main,status,summary,feature};

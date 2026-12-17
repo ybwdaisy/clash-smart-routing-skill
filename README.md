@@ -87,6 +87,17 @@ node "$skill_dir/scripts/clash-router.cjs" verify
 
 FlClash 原生脚本适配和首次启用说明见 [FlClash 文档](skills/clash-smart-routing/references/flclash.md)。分类数据每天刷新；[分流核验](skills/clash-smart-routing/SKILL.md)与[节点恢复](skills/clash-smart-routing/references/node-recovery.md)说明保留了具体约束。
 
+### 给特定网站固定直连（Clash Verge / Rev）
+
+有些网站会拒绝代理 IP。用 `proxy direct add example.com` 让主域名和所有层级的子域名直连，换 IP 后仍然有效。
+
+```sh
+proxy direct add example.com
+proxy direct list
+```
+
+撤销时运行 `proxy direct remove example.com`。个人清单保存在本机，普通更新和 `proxy setup --fresh` 都会保留。AI、GitHub 和公司 VPN 规则仍优先。详见[个人固定直连](skills/clash-smart-routing/references/proxy.md#personal-direct)。
+
 ### TUN 模式：与 OpenVPN / 公司内网共存
 
 Verge/FlClash 的安装流程默认不开 TUN。需要接管不遵循系统代理的程序时，可在客户端自行开启；`proxy status` 会从运行中的内核读取状态，例如：

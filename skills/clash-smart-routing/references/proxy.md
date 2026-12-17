@@ -69,6 +69,22 @@ proxy check --gui
 
 `setup` 会核对分流规则，按需启用客户端系统代理、接入当前用户的终端与新 GUI 进程，迁移本工具原有的后台服务。过程可能重新加载配置或重启客户端。私人备份在 `~/.config/proxy/`；安装失败时独立守护会尝试恢复并验证。GUI 探测依赖系统 Swift 工具；显示跳过时还需实际用 GUI 应用验证。Verge/FlClash 沿用客户端端口和 TUN 设置。原生 Clash 需要先完成 [VPN 授权和控制接口配对](clash-app.md)。
 
+<a id="personal-direct"></a>
+
+## 个人固定直连（macOS Clash Verge / Rev）
+
+仅在网站明确要求直连时添加。国内网站通常已经由域名库和 IP 库覆盖。保持一个已配置的 Verge 客户端运行，使用裸域名，不加协议、端口、路径、前导点或星号。
+
+| 命令 | 效果 |
+| --- | --- |
+| `proxy direct add example.com` | 主域名和全部子域名直连，重复添加只保存一次 |
+| `proxy direct list` | 查看个人清单，已有独立清单时可以离线查看 |
+| `proxy direct remove example.com` | 删除这一条后缀，保留单独添加的更具体后缀 |
+
+增删会更新 Clash 规则。若当前启用了自定义路由或托管 TUN，请等普通 TUN 恢复后再编辑。已有连接可能沿用原出口，重新打开网站并在连接面板检查新请求。常见命中为 `smart-routing-lan-domain → DIRECT`。AI、GitHub 和 VPN 专用规则优先。移除个人规则后，网站仍可能被国内规则或订阅判为直连。
+
+默认清单是 `~/.config/clash-smart-routing-personal/direct-domains.json`，独立于客户端、订阅和 Skill 目录。普通安装和全新重建会读取它。换机时可以私下复制这份文件再运行 `proxy setup`。不要把清单提交到公开仓库。该功能不更改系统代理绕过、终端的 `no_proxy` 或手机配置。
+
 ## 看懂内网诊断
 
 `proxy doctor` 单独运行会显示状态。带实际域名时，它比较 macOS 系统 DNS、Clash 本地 DNS 监听、Clash 上游 DNS 和匹配的系统分域 DNS，读取返回地址的路由，并对服务发起两次限时 HTTP HEAD 请求。一次绕过显式代理，一次经过当前本地代理。两条路径都遵循 macOS 路由，开启 TUN 时尤其要看目标 IP 的出口网卡。工具不携带登录凭据或跟随重定向。

@@ -244,6 +244,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const settingsPath = path.join(ctx.stateDir, 'settings.json');
   const settingsBefore = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, 'utf8') : null;
   const settings = await settingsFor(ctx, api, args);
+  if (args.directDomains !== undefined) settings.intranetDomains = args.directDomains;
   if (args.vpnHosts !== undefined) settings.vpnHosts = args.vpnHosts;
   if (args.vpnZones !== undefined) settings.vpnZones = args.vpnZones;
   if (args.vpnBindings !== undefined) settings.vpnBindings = args.vpnBindings;
@@ -276,9 +277,18 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const generated = render(previous, settings);
   const state = {version: 1, originalScript, scriptHash: hash(generated), backup, subscriptionFile: ctx.subscriptionFile, subscriptionHash, previousState: oldState, settingsBefore, vpnOwnership};
   let selectedProxy;
-  if (args.vpnHosts !== undefined) {
+  let runtimeExclusions;
+  if (args.vpnHosts !== undefined || args.editDirect) {
     // An automatic DNS update must not undo a newer change made in the UI.
     const liveConfig = await api('GET', '/configs');
+    if (args.editDirect) {
+      const tun = liveConfig.tun;
+      if (tun?.enable && (liveConfig.sniffing || tun['route-address']?.length))
+        throw Error('正在使用托管或自定义 TUN，请恢复普通 TUN 后再编辑直连清单');
+      // Multi VPN may keep a transient gateway exception outside the saved YAML.
+      if (tun?.enable && tun['route-exclude-address']?.length)
+        runtimeExclusions = tun['route-exclude-address'];
+    }
     if ((liveConfig.mode && liveConfig.mode !== candidate.mode) ||
         (typeof liveConfig.tun?.enable === 'boolean' && liveConfig.tun.enable !== (candidate.tun?.enable ?? false)) ||
         ['mixed-port', 'port', 'socks-port', 'redir-port', 'tproxy-port'].some(key =>
@@ -298,6 +308,12 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
       await api('PUT', '/proxies/' + encodeURIComponent(automatic), {name: fixed});
   }
   const writes = [];
+  function reload(file) {
+    if (!runtimeExclusions) return api('PUT','/configs?force=true',{path:file});
+    const config = JSON.parse(fs.readFileSync(file,'utf8'));
+    config.tun['route-exclude-address'] = runtimeExclusions;
+    return api('PUT','/configs?force=false',{payload:JSON.stringify(config)});
+  }
   function replace(file, next) {
     const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
     writes.push({file, before, next});
@@ -308,7 +324,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
     replace(ctx.scriptFile, generated);
     replace(ctx.runtimeFile, YAML.stringify(candidate));
     reloadStarted = true;
-    await api('PUT', '/configs?force=true', {path: candidatePath});
+    await reload(candidatePath);
     await retainSelection();
     let report;
     for (let i = 0; i < 5; i++) {
@@ -318,6 +334,10 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
     replace(stateFile, JSON.stringify(state, null, 2));
     replace(settingsPath, JSON.stringify(settings, null, 2));
     replace(path.join(ctx.stateDir, 'verification.json'), JSON.stringify(report, null, 2));
+    if (args.editDirect) {
+      const direct = require('./proxy-direct.cjs');
+      replace(direct.file(), direct.encode(settings.intranetDomains));
+    }
     return {...report, subscriptionUnchanged: true, existingRulesPreserved: true, downloadedBytes, backup};
   } catch (error) {
     let restoreFailed = false;
@@ -331,7 +351,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
       } catch { restoreFailed = true; }
     }
     if (reloadStarted) {
-      try {await api('PUT', '/configs?force=true', {path: path.join(backup, 'runtime.json')}); await retainSelection();}
+      try {await reload(path.join(backup, 'runtime.json')); await retainSelection();}
       catch {throw Error(error.message + '; automatic rollback reload failed, reload the saved original runtime manually');}
     }
     if (restoreFailed) throw Error(error.message + '; could not restore all managed files, inspect the private backup');
