@@ -20,17 +20,24 @@ function checkOwnership(p){
 async function setup({dryRun=false,fresh=false,platform=process.platform}={}){
  if(platform!=='darwin')throw Error('All-in-one setup currently supports macOS and zsh');
  const selected=r.activeSelection();if(selected.status!=='active')throw Error('Open exactly one configured proxy client before setup');
+ const direct=require('./proxy-direct.cjs');
+ const personal=selected.client==='verge'?direct.plan(selected.root):null;
  const p=paths(),reset=require('./proxy-reset.cjs');let cleanup=fresh?reset.plan({root:selected.root}):null;if(!fresh)checkOwnership(p);
  for(const label of [...manager.legacy,manager.LABEL]){const f=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');if(!fresh&&fs.existsSync(f)&&!fs.readFileSync(f,'utf8').includes('clash-smart-routing'))throw Error('Unmanaged LaunchAgent collision: '+label);}
  const oldLoader=fs.existsSync(p.loader)?fs.readFileSync(p.loader,'utf8'):'';
  const files=[c.file('installation.json'),p.binary,p.oldBinary,p.loader,p.zshrc,manager.plist(),...manager.legacy.map(label=>path.join(os.homedir(),'Library/LaunchAgents',label+'.plist'))];
- if(dryRun&&fresh)return {dryRun:true,clientName:selected.appName,...reset.summary(cleanup)};
+ if(dryRun&&fresh)return {dryRun:true,clientName:selected.appName,...reset.summary(cleanup),directDomainsPreserved:personal?.names.length||0};
  if(fresh&&cleanup.issues.length)throw Error('Fresh preflight requires review: '+cleanup.issues.join('; '));
  if(fresh)files.push(...cleanup.edits.map(x=>x.file),path.join(selected.root,'profiles.yaml'),r.load(selected.root).runtimeFile);
+ if(personal?.migrate)files.push(direct.file());
  if(dryRun)return {dryRun:true,clientName:selected.appName,files,automatic:true,events:'App lifecycle + config changes',fallbackSeconds:15};
  const transaction=await safety.begin(files,{timeoutMs:fresh?300000:180000,extraAgents:cleanup?.agents||[]});
  try{
   safety.stage(transaction,'installing');
+  if(personal?.migrate){
+   if(direct.saved()!==null)throw Error('Personal direct list changed during setup');
+   safety.write(transaction,direct.file(),direct.encode(personal.names));
+  }
   for(const label of new Set([...manager.legacy,...(cleanup?.agents||[]).map(x=>x.label)]))manager.stop(label);manager.stop();
   if(fresh){
    const j=safety.read(transaction);j.fresh={root:selected.root};const runtime=r.load(selected.root).runtimeFile;j.entries.find(e=>e.file===runtime).nativeGenerated=true;safety.save(transaction,j);
@@ -48,7 +55,10 @@ async function setup({dryRun=false,fresh=false,platform=process.platform}={}){
   if(enableLearning)c.write('setup-routing.json',{monitorEnabled:true});
   if(fresh){
    if(JSON.stringify(ctx.config.rules||[])!==JSON.stringify(ctx.subscription.rules||[]))throw Error('Original subscription rules were not restored by native client');
-   const io={write:(file,data)=>{safety.include(transaction,file);safety.write(transaction,file,data)}};await r.apply(ctx,api,{'settings-file':c.file('setup-routing.json')},io);
+   const io={write:(file,data)=>{safety.include(transaction,file);safety.write(transaction,file,data)}};
+   await r.apply(ctx,api,{'settings-file':c.file('setup-routing.json'),directDomains:direct.saved()??[]},io);
+  }else if(personal?.changed){
+   await r.apply(ctx,api,{directDomains:personal.names,...(enableLearning?{'settings-file':c.file('setup-routing.json')}:{})});
   }else if(apply||enableLearning)await r.main(['apply','--config-dir',selected.root,...(ctx.client==='flclash'?['--activate']:[]),...(enableLearning?['--settings-file',c.file('setup-routing.json')]:[])]);
   if(r.activeSelection().root!==selected.root)throw Error('Client changed during setup');
   const initial=await c.discover();if(initial.phase!=='ready')throw Error('Client proxy listener is not ready');

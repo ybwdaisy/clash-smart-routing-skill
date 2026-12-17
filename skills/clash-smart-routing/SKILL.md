@@ -9,6 +9,8 @@ Configure each device through the same maintained overlay, without exporting sub
 
 ## Agent usage
 
+For personal DIRECT exceptions in Clash Verge/Rev, use `proxy direct list`, `proxy direct add example.com` and `proxy direct remove example.com`. A bare domain includes the apex and all descendants. See [personal direct routing](references/proxy.md#personal-direct). Keep user domains local. Do not add them to the public router, modify subscriptions or use VPN bindings for this purpose. Verify a new connection against the live `smart-routing-lan-domain` DIRECT provider. The private list survives regular and fresh setup. Review legacy script-only exceptions with the user before a fresh reset because those cannot be safely inferred.
+
 Read this entrypoint and the relevant references, then invoke the bundled scripts with the host's filesystem, shell and UI tools. Resolve relative resources from the complete skill directory and use its actual absolute path as `<skill-dir>`. Keep that directory stable after setup because installed services reference these scripts.
 
 Without local execution access, provide commands and review supplied results; do not claim to have configured the device. Check the [recovery reference](references/node-recovery.md#自动检测与恢复macos) for the background worker's process/log conditions. Public connectivity probes do not verify account login or streaming requests in the user's AI service.

@@ -1,5 +1,7 @@
 # 全新重建代理配置（macOS Clash Verge / Rev）
 
+**保留个人直连清单。** 预览结果中的 `directDomainsPreserved` 是本次会保留的条数。重建会从独立清单恢复 `proxy direct` 添加的域名。首次迁移时若还没有清单，会读取本机旧版分流设置中结构化的 `intranetDomains`。旧脚本和手写 YAML 中的例外仍会随覆写一起清理，重建前请用 [proxy direct](proxy.md#personal-direct) 单独登记要保留的域名。
+
 用于用户明确要求“不沿用旧配置，备份后全部用新版重建”。普通更新继续用 `setup`；不要因旧文件冲突而擅自改用全新重建。FlClash 目前使用普通 setup，`--fresh` 会在修改前明确拒绝；不要对其 SQLite 或偏好套用 Verge 文件流程。
 
 在目标电脑打开一个已导入订阅的 Clash Verge/Rev，并保持另一个代理客户端退出。用明确的 Node 入口避开旧 `proxy` 函数/别名：
