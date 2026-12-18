@@ -53,7 +53,7 @@ async function run(){
  const inspectVPN=vpn.runtimeInspector(router);
  const bridge=require('./multi-vpn.cjs');
  let multiVpnBridge=bridge.acknowledgement(null);
- const {openVPNInterfaces}=require('./intranet-doctor.cjs');
+ const {openVPNInterfaces,activeTailnet}=require('./intranet-doctor.cjs');
  let vpnStatus, vpnRetryAfter=0, vpnRevision=0;
  const workers=Object.fromEntries([['recovery','node-watchdog.cjs'],['learning','routing-monitor.cjs']].map(([kind,script])=>[kind,new follow.Follower({
   select:()=>state.phase==='ready'&&!(kind==='learning'&&state.capabilities?.learning===false)&&context.settings()[kind==='recovery'?'recoveryEnabled':'learningEnabled']?state.selection:{status:'paused-'+state.phase},now:Date.now,
@@ -84,7 +84,7 @@ async function run(){
    if(Date.now()>=vpnRetryAfter){
     try{
      const external=bridge.snapshot();
-     const sync=await vpn.synchronize(state,config.vpnIntranetSources,router,config.vpnIntranetZones,openVPNInterfaces,external);
+     const sync=await vpn.synchronize(state,config.vpnIntranetSources,router,config.vpnIntranetZones,openVPNInterfaces,external,await activeTailnet(state));
      vpnStatus=await inspectVPN(state,sync,vpnRevision);
      if(external?.stale)vpnStatus={...vpnStatus,status:'stale'};
      multiVpnBridge=bridge.acknowledgement(external,vpnStatus);

@@ -153,3 +153,46 @@ test('service reloads send private config payloads only to the active service so
   await api(other)('PUT', '/configs?force=true', {path: otherPath});
   assert.deepEqual(bodies, [{path: otherPath}]);
 });
+
+test('tailnet changes survive normal reapply and remove only generated DNS entries on logout', async t => {
+  const {ctx, api, state, apply} = fixture(t);
+  const set = tailnet => router.apply(ctx, api, {core:process.execPath, vpnHosts:{}, tailnet:tailnet && {zone:tailnet,device:'utun7'}});
+  state.config.tun['route-address'] = ['192.0.2.0/24'];
+  await assert.rejects(set('blue.ts.net'), /TUN/);
+  assert.equal(state.reloads, 0);
+  delete state.config.tun['route-address'];
+  await set('blue.ts.net');
+  assert.equal(state.active.dns['nameserver-policy']['+.blue.ts.net'], '100.100.100.100#utun7');
+  ctx.config = structuredClone(state.active);
+  await apply({});
+  assert.ok(state.active['rule-providers']['smart-routing-vpn-0'].payload.includes('+.blue.ts.net'));
+  ctx.config = structuredClone(state.active);
+  await set(null);
+  assert.equal(JSON.stringify(state.active).includes('blue.ts.net'), false);
+  assert.equal(fs.readFileSync(ctx.scriptFile,'utf8').includes('blue.ts.net'), false);
+  assert.equal(state.fixed, 'Node');
+});
+
+test('blocked MagicDNS retries skip staging and backups, including a late TUN change', async t => {
+  const {ctx, api, state} = fixture(t);
+  const args = {core:process.execPath, vpnHosts:{}, tailnet:{zone:'blue.ts.net',device:'utun7'}};
+  const exists = name => fs.existsSync(path.join(ctx.stateDir, name));
+  state.config.sniffing = true;
+  for (let i = 0; i < 3; i++) await assert.rejects(router.apply(ctx, api, args), /TUN/);
+  assert.equal(exists('candidate.json'), false);
+  assert.equal(exists('core-check.log'), false);
+  assert.equal(exists('backups'), false);
+  state.config.sniffing = false;
+  let reads = 0;
+  const changed = async (method, route, body) => {
+    if (route === '/configs' && ++reads === 2) state.config.tun['route-address'] = ['192.0.2.0/24'];
+    return api(method, route, body);
+  };
+  await assert.rejects(router.apply(ctx, changed, args), /TUN/);
+  assert.equal(exists('backups'), false);
+  assert.equal(state.reloads, 0);
+  delete state.config.tun['route-address'];
+  await router.apply(ctx, api, args);
+  assert.equal(state.reloads, 1);
+  assert.equal(fs.readdirSync(path.join(ctx.stateDir, 'backups')).length, 1);
+});

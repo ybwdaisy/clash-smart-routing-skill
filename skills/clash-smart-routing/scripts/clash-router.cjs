@@ -154,6 +154,7 @@ async function settingsFor(ctx, api, args) {
     if (Object.hasOwn(updates, 'vpnHosts')) throw Error('Configure vpnIntranetSources instead of setting managed vpnHosts directly');
     if (Object.hasOwn(updates, 'vpnZones')) throw Error('Configure vpnIntranetZones instead of setting managed vpnZones directly');
     if (Object.hasOwn(updates, 'vpnInterface')) throw Error('The OpenVPN interface is discovered automatically');
+    if (Object.hasOwn(updates, 'tailnet')) throw Error('MagicDNS is discovered automatically');
     if (Object.hasOwn(updates, 'vpnBindings')) throw Error('Multi VPN bindings are managed');
     Object.assign(settings, updates);
   }
@@ -246,6 +247,7 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const settings = await settingsFor(ctx, api, args);
   if (args.directDomains !== undefined) settings.intranetDomains = args.directDomains;
   if (args.vpnHosts !== undefined) settings.vpnHosts = args.vpnHosts;
+  if (args.tailnet !== undefined) settings.tailnet = args.tailnet;
   if (args.vpnZones !== undefined) settings.vpnZones = args.vpnZones;
   if (args.vpnBindings !== undefined) settings.vpnBindings = args.vpnBindings;
   if (args.vpnInterface !== undefined) settings.vpnInterface = args.vpnInterface;
@@ -256,8 +258,17 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   if (!oldState && currentScript.startsWith(MARKER)) throw Error('Managed script found without its backup; recover state before overwriting');
   const previous = oldState ? fs.readFileSync(oldState.originalScript, 'utf8') : currentScript;
   const clean = clone(ctx.config);
-  const vpnOwnership = require('./vpn-intranet.cjs').prepareCandidate(clean, settings.vpnHosts ?? {}, oldState?.vpnOwnership, ctx.subscription, settings.vpnZones, settings.vpnBindings);
+  const vpnOwnership = require('./vpn-intranet.cjs').prepareCandidate(clean, settings.vpnHosts ?? {}, oldState?.vpnOwnership, ctx.subscription, settings.vpnZones, settings.vpnBindings, settings.tailnet);
   const candidate = engine.apply(clean, settings);
+  function checkedTun(live) {
+    const tun = live.tun;
+    if (tun?.enable && (live.sniffing || tun['route-address']?.length))
+      throw Error('正在使用托管或自定义 TUN，暂缓更新分流规则');
+    return tun;
+  }
+  // The manager retries MagicDNS changes. Avoid staging, checking the core or
+  // accumulating backups while blocked. Recheck below in case TUN changed.
+  if (args.tailnet !== undefined) checkedTun(await api('GET', '/configs'));
   const learnedFile = path.join(ctx.stateDir, 'learned.yaml');
   if (settings.monitorEnabled && !fs.existsSync(learnedFile)) io.write(learnedFile, 'payload: []\n');
   preserved((ctx.config.rules || []).filter(r => !engine.managedRule(r)), candidate.rules);
@@ -269,22 +280,13 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
   const checked = cp.spawnSync(core, ['-t', '-d', ctx.root, '-f', candidatePath], {encoding: 'utf8', timeout: 120000});
   io.write(path.join(ctx.stateDir, 'core-check.log'), (checked.stdout || '') + (checked.stderr || ''));
   if (checked.status !== 0) throw Error('Mihomo rejected candidate; see private smart-routing-state/core-check.log');
-  const backup = path.join(ctx.stateDir, 'backups', new Date().toISOString().replace(/[:.]/g, '-'));
-  io.write(path.join(backup, 'Script.js'), currentScript);
-  io.write(path.join(backup, 'runtime.yaml'), fs.readFileSync(ctx.runtimeFile));
-  io.write(path.join(backup, 'runtime.json'), JSON.stringify(ctx.config));
-  const originalScript = oldState ? oldState.originalScript : path.join(backup, 'Script.js');
-  const generated = render(previous, settings);
-  const state = {version: 1, originalScript, scriptHash: hash(generated), backup, subscriptionFile: ctx.subscriptionFile, subscriptionHash, previousState: oldState, settingsBefore, vpnOwnership};
   let selectedProxy;
   let runtimeExclusions;
-  if (args.vpnHosts !== undefined || args.editDirect) {
+  if (args.vpnHosts !== undefined || args.editDirect || args.tailnet !== undefined) {
     // An automatic DNS update must not undo a newer change made in the UI.
     const liveConfig = await api('GET', '/configs');
-    if (args.editDirect) {
-      const tun = liveConfig.tun;
-      if (tun?.enable && (liveConfig.sniffing || tun['route-address']?.length))
-        throw Error('正在使用托管或自定义 TUN，请恢复普通 TUN 后再编辑直连清单');
+    if (args.editDirect || args.tailnet !== undefined) {
+      const tun = checkedTun(liveConfig);
       // Multi VPN may keep a transient gateway exception outside the saved YAML.
       if (tun?.enable && tun['route-exclude-address']?.length)
         runtimeExclusions = tun['route-exclude-address'];
@@ -300,6 +302,13 @@ async function apply(ctx, api, args, io = {write: writePrivate}) {
     if (live[automatic]?.type === 'URLTest' && live[automatic].fixed)
       selectedProxy = {main, automatic, fixed: live[automatic].fixed};
   }
+  const backup = path.join(ctx.stateDir, 'backups', new Date().toISOString().replace(/[:.]/g, '-'));
+  io.write(path.join(backup, 'Script.js'), currentScript);
+  io.write(path.join(backup, 'runtime.yaml'), fs.readFileSync(ctx.runtimeFile));
+  io.write(path.join(backup, 'runtime.json'), JSON.stringify(ctx.config));
+  const originalScript = oldState ? oldState.originalScript : path.join(backup, 'Script.js');
+  const generated = render(previous, settings);
+  const state = {version: 1, originalScript, scriptHash: hash(generated), backup, subscriptionFile: ctx.subscriptionFile, subscriptionHash, previousState: oldState, settingsBefore, vpnOwnership};
   async function retainSelection() {
     if (!selectedProxy) return;
     const {main, automatic, fixed} = selectedProxy;

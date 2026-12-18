@@ -51,6 +51,30 @@ function localListener(dns) {
   return (match[1].startsWith('127.') ? match[1] : host) + ':' + match[2];
 }
 
+// Accept only the scoped MagicDNS resolver. Search domains, arbitrary ts.net
+// hosts and corporate split-DNS zones can also appear in the same report.
+function tailnetFromDNS(text, clashDevice) {
+  const found = new Set();
+  for (const block of text.split(/^resolver #\d+.*$/m)) {
+    const name = block.match(/^\s*domain\s*:\s*(\S+)/m)?.[1].toLowerCase().replace(/\.$/, '');
+    const device = block.match(/^\s*if_index\s*:\s*\d+\s+\((utun\d+)\)/m)?.[1];
+    if (!router.engine.validTailnet(name) || !device || device === clashDevice) continue;
+    if (!/^\s*nameserver\[\d+\]\s*:\s*100\.100\.100\.100\s*$/m.test(block)) continue;
+    if (/^\s*reach\s*:/m.test(block) && !/^\s*reach\s*:.*\(Reachable[,)]/m.test(block)) continue;
+    found.add(name + "@" + device);
+  }
+  if (found.size !== 1) return null;
+  const [zone, device] = [...found][0].split('@');
+  return {zone, device};
+}
+
+async function activeTailnet(state) {
+  if (state.phase !== 'ready' || state.selection?.client !== 'verge') return;
+  const text = await command('/usr/sbin/scutil', ['--dns'], 2000);
+  // A failed read is not a confirmed disconnect.
+  return text === null ? undefined : tailnetFromDNS(text, state.tun?.device);
+}
+
 function scopedResolvers(host, text) {
   const candidates = [];
   for (const block of (text || '').split(/^resolver #\d+.*$/m)) {
@@ -183,4 +207,4 @@ function format(r) {
     ...r.routes.map(x=>x.ip+' → '+(x.interface || '路由未知')),
     '绕过显式代理：'+response(r.direct)+'；经本地代理：'+response(r.proxy), r.conclusion].join('\n');
 }
-module.exports = {openVPNInterfaces, run, format, targetURL, scopedResolvers, localListener, resolveAt};
+module.exports = {activeTailnet, tailnetFromDNS, openVPNInterfaces, run, format, targetURL, scopedResolvers, localListener, resolveAt};

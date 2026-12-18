@@ -36,6 +36,16 @@ var SmartRouting = (function () {
     return target;
   }
   function bindingName(via) { return "Smart Routing · VPN · " + via; }
+  function validTailnet(name) {
+    return typeof name === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/.test(name);
+  }
+  // TUN auto-detection can pin both DNS and outbound sockets to the default
+  // physical interface. Keep these two routes on the same MagicDNS tunnel.
+  function tailnetBinding(tailnet) {
+    if (!validTailnet(tailnet.zone) || !/^utun[0-9]+$/.test(tailnet.device))
+      throw new Error("Invalid MagicDNS binding");
+    return {zone: tailnet.zone, via: "tailscale", device: tailnet.device, dns: "100.100.100.100#" + tailnet.device};
+  }
   function zonePattern(domain) { return domain.charAt(0) === "." ? domain : "+." + domain; }
   // A VPN suffix may include public sites. Only a fresh, unambiguous
   // disconnect can fall through, and only for a resolved public destination.
@@ -137,10 +147,17 @@ var SmartRouting = (function () {
       if (!/^utun[0-9]+$/.test(vpnInterface)) throw new Error("Invalid OpenVPN interface");
       if (nodes.concat(groups).some(function (p) { return p.name === VPN; }))
         throw new Error("Reserved OpenVPN outbound name collision");
-      config.proxies = nodes.concat([{name: VPN, type: "direct", "interface-name": vpnInterface}]);
+      nodes = nodes.concat([{name: VPN, type: "direct", "interface-name": vpnInterface}]);
+      config.proxies = nodes;
       providers[vpnProvider] = {type: "inline", behavior: "domain", payload: directZones};
     }
-    var exclusions = vpnNames.concat(directZones, (zones.dnsOnly || []).map(zonePattern));
+    var bindings = settings.vpnBindings || [];
+    var tailDomains = [];
+    if (settings.tailnet) {
+      bindings = bindings.concat([tailnetBinding(settings.tailnet)]);
+      tailDomains.push(suffixPattern(settings.tailnet.zone));
+    }
+    var exclusions = vpnNames.concat(directZones, tailDomains, (zones.dnsOnly || []).map(zonePattern));
     if (exclusions.length) {
       config.dns = config.dns || {};
       if (config.dns["fake-ip-filter-mode"] && config.dns["fake-ip-filter-mode"] !== "blacklist")
@@ -150,12 +167,12 @@ var SmartRouting = (function () {
       config.dns["fake-ip-filter"] = filters;
     }
     var bound = {};
-    var vpnRules = (settings.vpnBindings || []).map(function (binding, index) {
+    var vpnRules = bindings.map(function (binding, index) {
       var key = PREFIX + "vpn-" + index;
       var pattern = zonePattern(binding.zone);
       var target = "REJECT";
-      if (directZones.indexOf(pattern) < 0) throw new Error("Unknown VPN zone");
-      providers[key] = vpnProviderFor(settings.vpnBindings, index);
+      if (directZones.indexOf(pattern) < 0 && tailDomains.indexOf(pattern) < 0) throw new Error("Unknown VPN zone");
+      providers[key] = vpnProviderFor(bindings, index);
       if (binding.device) {
         if (!/^utun[0-9]+$/.test(binding.device)) throw new Error("Invalid VPN interface");
         target = bindingName(binding.via);
@@ -204,5 +221,5 @@ var SmartRouting = (function () {
     config.mode = "rule";
     return config;
   }
-  return {apply: apply, vpnProviderFor: vpnProviderFor, bindingName: bindingName, vpnOutbound: VPN, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
+  return {apply: apply, validTailnet: validTailnet, tailnetBinding: tailnetBinding, vpnProviderFor: vpnProviderFor, bindingName: bindingName, vpnOutbound: VPN, zonePattern: zonePattern, upstreamTarget: upstreamTarget, sources: SOURCES, sourceURL: sourceURL, group: GROUP, prefix: PREFIX, managedRule: managedRule, guards: GUARDS, privateRanges: PRIVATE};
 })();

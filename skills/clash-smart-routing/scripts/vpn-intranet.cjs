@@ -129,7 +129,7 @@ function bypassNames(applied, systemHosts, configuredNames) {
   return [...aliases].filter(name => !blocked.has(name.replace(/^\./, '')));
 }
 
-function prepareCandidate(config, desired, previous = {}, subscription = {}, zones = {}, bindings = []) {
+function prepareCandidate(config, desired, previous = {}, subscription = {}, zones = {}, bindings = [], tailnet) {
   // Remove only values the previous application added. Preserve existing user mappings.
   for (const [name, address] of Object.entries(previous.hosts ?? {})) {
     if (config.hosts?.[name] === address && subscription.hosts?.[name] !== address) delete config.hosts[name];
@@ -149,6 +149,11 @@ function prepareCandidate(config, desired, previous = {}, subscription = {}, zon
     if (device && dns && !Object.hasOwn(policy || {},pattern)) ownedPolicy[pattern] = dns;
   }
   const suffixes = [...(zones.domains ?? []), ...(zones.dnsOnly ?? [])].map(engine.zonePattern);
+  if (tailnet) {
+    const pattern = engine.zonePattern(tailnet.zone);
+    suffixes.push(pattern);
+    if (!Object.hasOwn(policy || {}, pattern)) ownedPolicy[pattern] = engine.tailnetBinding(tailnet).dns;
+  }
   return {
     ...(Object.keys(ownedPolicy).length ? {policy:ownedPolicy} : {}),
     hosts: Object.fromEntries(Object.entries(desired).filter(([name]) => !Object.hasOwn(config.hosts ?? {}, name))),
@@ -156,7 +161,7 @@ function prepareCandidate(config, desired, previous = {}, subscription = {}, zon
   };
 }
 
-async function synchronize(state, sources, router, zones, discoverInterfaces, external = null) {
+async function synchronize(state, sources, router, zones, discoverInterfaces, external = null, detectedTailnet) {
   const applied = appliedSettings(state);
   const current = applied.vpnHosts ?? {};
   const appliedZones = applied.vpnZones ?? desiredZones();
@@ -164,25 +169,33 @@ async function synchronize(state, sources, router, zones, discoverInterfaces, ex
   const hasZones = appliedZones.domains.length > 0 || appliedZones.dnsOnly.length > 0;
   const legacy = !external && !applied.vpnBindings;
   if (legacy && ((sources === undefined && entries) || (zones === undefined && hasZones))) return {status: 'sync-failed', entries};
-  if (legacy && sources === undefined && zones === undefined) return {status: 'disabled'};
+  if (legacy && sources === undefined && zones === undefined && !detectedTailnet && !applied.tailnet) return {status: 'disabled'};
   if (state.phase !== 'ready' || state.selection?.client !== 'verge') return {status: 'waiting-for-verge'};
   const desired = external?.hosts ?? desiredHosts(sources);
   const nextZones = external?.zones ?? desiredZones(zones);
+  // An explicitly managed zone or host always wins, including offline REJECT.
+  const tailnet = detectedTailnet === undefined ? applied.tailnet ?? null : detectedTailnet;
+  const reserved = [...nextZones.domains, ...nextZones.dnsOnly, ...Object.keys(desired)]
+    .map(name => name.replace(/^\./, ''));
+  const nextTailnet = tailnet && !reserved.some(zone => zone === tailnet.zone ||
+    zone.endsWith('.' + tailnet.zone) || tailnet.zone.endsWith('.' + zone)) ? tailnet : null;
+  const tailnetChanged = JSON.stringify(nextTailnet) !== JSON.stringify(applied.tailnet ?? null);
   const vpnBindings = external?.bindings.map(binding =>
     binding.device && binding.device === state.tun?.device ? {...binding,device:null} : binding) ?? null;
   const interfaces = !external && nextZones.domains.length && discoverInterfaces ? await discoverInterfaces() : [];
   const vpnInterface = interfaces.length === 1 && interfaces[0] !== state.tun?.device ? interfaces[0] : null;
-  const changed = JSON.stringify(vpnBindings) !== JSON.stringify(applied.vpnBindings ?? null) ||
+  const changed = tailnetChanged || JSON.stringify(vpnBindings) !== JSON.stringify(applied.vpnBindings ?? null) ||
     vpnInterface !== (applied.vpnInterface ?? null) || JSON.stringify(desired) !== JSON.stringify(current) ||
     JSON.stringify(nextZones) !== JSON.stringify(appliedZones);
   if (changed) {
     const ctx = router.load(state.selection.root);
-    await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones, vpnInterface, vpnBindings});
+    await router.apply(ctx, router.controller(ctx, {followActive: true}), {vpnHosts: desired, vpnZones: nextZones, vpnInterface, vpnBindings,
+      ...(tailnetChanged ? {tailnet: nextTailnet} : {})});
   }
   const hostCount = Object.keys(desired).length;
   const zoneCount = new Set([...nextZones.domains, ...nextZones.dnsOnly]).size;
-  if (!hostCount && !zoneCount) return {status: 'disabled'};
-  return {status: 'configured', entries: hostCount, zones: zoneCount, changed};
+  if (!hostCount && !zoneCount && !nextTailnet) return {status: 'disabled'};
+  return {status: 'configured', entries: hostCount, zones: zoneCount, changed, ...(nextTailnet ? {tailnet:nextTailnet} : {})};
 }
 
 // Check only local config and controller metadata. Service/DNS probes belong to doctor <host>.
@@ -201,10 +214,13 @@ function runtimeInspector(router, now = Date.now) {
     const hosts = Object.keys(vpnHosts);
     const suffixes = list => (list ?? []).map(engine.zonePattern);
     const domains = hosts.concat(suffixes(vpnZones.domains));
+    const tailPattern = sync.tailnet && engine.zonePattern(sync.tailnet.zone);
     const needFilters = domains.concat(suffixes(vpnZones.dnsOnly));
+    if (tailPattern) needFilters.push(tailPattern);
     const provider = engine.prefix + 'lan-domain';
     const dns = ctx.config.dns ?? {};
-    const diskMatches = needFilters.every(name => dns['fake-ip-filter']?.includes(name)) &&
+    const diskMatches = (!tailPattern || dns['nameserver-policy']?.[tailPattern] === engine.tailnetBinding(sync.tailnet).dns) &&
+      needFilters.every(name => dns['fake-ip-filter']?.includes(name)) &&
       (!dns['fake-ip-filter-mode'] || dns['fake-ip-filter-mode'] === 'blacklist') &&
       hosts.every(name => ctx.config.hosts?.[name] === vpnHosts[name]) &&
       (vpnBindings ? hosts : domains).every(name => ctx.config['rule-providers']?.[provider]?.payload?.includes(name)) &&
@@ -223,12 +239,14 @@ function runtimeInspector(router, now = Date.now) {
       suffixes(vpnZones.domains).every(name => ctx.config['rule-providers']?.[vpnProvider]?.payload?.includes(name)) &&
       vpnIndex < position && vpnRule?.type === 'RuleSet' && vpnRule.payload === vpnProvider &&
       vpnRule.proxy === engine.vpnOutbound && !vpnRule.extra?.disabled && providers.providers?.[vpnProvider]?.ruleCount > 0);
-    const bindingsMatch = (vpnBindings || []).every((binding,index) => {
+    const bindings = [...(vpnBindings || [])];
+    if (sync.tailnet) bindings.push(engine.tailnetBinding(sync.tailnet));
+    const bindingsMatch = bindings.every((binding,index) => {
       const key = engine.prefix + 'vpn-' + index;
       const target = binding.device ? engine.bindingName(binding.via) : 'REJECT';
-      const expected = engine.vpnProviderFor(vpnBindings,index);
+      const expected = engine.vpnProviderFor(bindings,index);
       const saved = ctx.config['rule-providers']?.[key];
-      const i = index + 4;
+      const i = index + 4 + (vpnInterface ? 1 : 0);
       const actual = rules.rules?.[i];
       return actual?.type === 'RuleSet' && actual.payload === key && actual.proxy === target &&
         !actual.extra?.disabled && providers.providers?.[key]?.ruleCount > 0 &&
@@ -237,7 +255,7 @@ function runtimeInspector(router, now = Date.now) {
           p.type === 'direct' && p['interface-name'] === binding.device));
     });
     previousResult = {status: diskMatches && liveMatches && vpnMatches && bindingsMatch ? 'configured' : 'runtime-mismatch',
-      entries: sync.entries, zones: sync.zones, ...(vpnInterface ? {vpnInterface} : {}), ...(vpnBindings ? {bindings:vpnBindings} : {}), serviceVerified: false};
+      entries: sync.entries, zones: sync.zones, ...(sync.tailnet ? {tailnet:sync.tailnet} : {}), ...(vpnInterface ? {vpnInterface} : {}), ...(vpnBindings ? {bindings:vpnBindings} : {}), serviceVerified: false};
     previousKey = key;
     checkedAt = now();
     return previousResult;

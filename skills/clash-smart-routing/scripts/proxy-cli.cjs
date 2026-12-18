@@ -14,6 +14,8 @@ function summary(s,brief=false){const lines=['当前客户端：'+(s.clientName|
  lines.push('当前终端：'+(s.shell.optOut?'已关闭':s.shell.matches?'已同步':'未同步；运行 proxy on'), 'GUI 网络：'+(s.transport==='native-vpn'?(s.vpn?.connected?'原生 VPN 已连接':'原生 VPN 未连接'):(s.systemProxy?.matches?'系统代理已同步':s.tun?.enabled===true?'TUN 已开启；系统代理未开启或不匹配':'系统代理未就绪')), '新 GUI 进程环境：'+(s.launchd.matches?'已同步':'未同步'));
  if(!brief && s.vpnIntranet && s.vpnIntranet.status!=='disabled'){
   const labels={'stale':'VPN 规则已过期，受管域名暂时拒绝访问','configured':'配置已应用，内网服务未验证','runtime-mismatch':'运行配置与内网设置不一致','waiting-for-verge':'等待 Clash Verge','sync-failed':'配置同步或核验失败'};
+  if(s.vpnIntranet.tailnet && s.vpnIntranet.status==='configured')
+   lines.push('Tailscale：*.'+s.vpnIntranet.tailnet.zone+' → MagicDNS / DIRECT ('+s.vpnIntranet.tailnet.device+')');
   for(const binding of s.vpnIntranet.bindings || [])
    lines.push(binding.zone+' → '+binding.via+' · '+(binding.device || (binding.offline ? '已断开，公网按原规则，内网阻止' : '不可用，已阻止')));
   lines.push('内网：'+(labels[s.vpnIntranet.status]||'待核验')+'。可运行 proxy doctor <域名>');
