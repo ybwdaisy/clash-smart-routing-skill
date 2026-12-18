@@ -1,13 +1,13 @@
 {
   "format": 1,
-  "sourceCommit": "01b54fb668e661da8520a0bad2b84f9ee91147e2",
+  "sourceCommit": "095cbfa07576e0b72c7610f3527bfc92613ddece",
   "updateURL": "https://raw.githubusercontent.com/ybwdaisy/clash-smart-routing-skill/main/shadowrocket/smart-routing.conf",
-  "outputSha256": "a602b273f83119cbb55268582cc4aa08d856dbfd5a30c18e83c64d7efbd068d2",
+  "outputSha256": "4c83890afa6e35407407cc8326daf9680737ea7a523f3c342fe5957615065972",
   "baseSha256": "f26d0ef8144ba0a4955eb63951ab127719c7c0257d3c70a3f8949fc8e8ed97df",
   "sources": {
     "ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.list",
-      "sha256": "33aa84803583e5f736bd676c075cf62ff8d58c856895cb868e7fe27267827a76"
+      "sha256": "d32eca4f3080c4255bd8241d4f3912ed6b045f35de92e27a25c5dcf4a2bbdfe3"
     },
     "apple-ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-intelligence.list",
@@ -39,11 +39,11 @@
     },
     "download-apple-cn": {
       "url": "https://ruleset.skk.moe/Clash/domainset/apple_cdn.txt",
-      "sha256": "8baeaa965e91b8109f013da0e986aaa2c4b774ae73fd4e7bd0c0cc312de6d47d"
+      "sha256": "794b1e108c9cea8d69bd29378afa37a0b5d4df7563de894a4222f43d974763e7"
     },
     "download-microsoft-cn": {
       "url": "https://ruleset.skk.moe/Clash/non_ip/microsoft_cdn.txt",
-      "sha256": "5c57848548b04ed99b524e8dceb9e478f9250347d7422da423794ba1f9eb417d"
+      "sha256": "5b9d797c3706637bd72d910f16c865be6fb7816e754261df9a9bb317e9681c47"
     }
   },
   "remoteSources": {
