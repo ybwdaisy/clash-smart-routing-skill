@@ -56,6 +56,7 @@ function variables(context,config=settings(),systemHostsFile='/etc/hosts'){
  const hosts=applied.vpnHosts??{};
  const configured=hostsAddresses(config.noProxyHostsFile);
  let aliases=[...configured.keys()];
+ if(router.engine.validTailnet(applied.tailnet?.zone))aliases.push('.'+applied.tailnet.zone);
  if(Object.keys(hosts).length){
   let system;
   try{system=config.noProxyHostsFile===systemHostsFile?configured:hostsAddresses(systemHostsFile)}catch{system=new Map()}

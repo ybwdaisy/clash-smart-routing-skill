@@ -100,6 +100,17 @@ proxy check --gui
 
 需要结构化结果时运行 `proxy doctor http://git.corp.example.test --json`。报告含本机 DNS 和路由信息，分享前可隐去公司域名和 IP。HTTP 响应证明服务在该路径有响应，登录权限仍需在业务应用核验。
 
+<a id="tailscale"></a>
+
+## 自动直连 Tailscale 私有域名
+
+macOS 上的 Clash Verge / Rev 在执行 `proxy setup` 后，由已有后台管理器跟随 Tailscale。新电脑只需安装这版技能、完成常规设置并连接启用了 MagicDNS 的 Tailscale，顺序不限。已有安装升级后也要重跑 `proxy setup`。后台会在应用或配置变化时检查，稳定运行时每 15 秒复查。
+
+- 管理器从 `scutil --dns` 识别唯一的 `<网络名>.ts.net` 分域解析器，要求它使用 Tailscale 的 `100.100.100.100` 且位于独立的 utun 接口。只出现搜索域、只安装了客户端、禁用了 Tailscale DNS 或有多个候选时，均不新增规则。
+- 浏览器经 Clash 访问时，管理器将 MagicDNS 查询和该域名的直连出站都绑定到检测出的 Tailscale 网卡，并排除 Fake-IP。网卡编号变化时会重新绑定。可在连接面板查看 `Smart Routing · VPN · tailscale`。新终端及读取代理环境的新应用还会收到对应的 `no_proxy` 和 `NO_PROXY`。已有终端可运行 `proxy on`。无需手填系统代理绕过项。
+- 切换或断开后，下次成功同步会清理旧的自动规则。手动添加的系统绕过、个人直连和 `noProxy` 保留。与已有 VPN 域名或内网主机映射重叠时以显式配置为准。管理器不会改写订阅、TUN 网段或其他网络的 DNS。
+- 执行 `proxy status` 检查 Tailscale 行。用 `proxy doctor` 加上实际访问地址和端口（TailRemote 通常为 7443），核对直连和代理均有响应，再用浏览器访问另一台设备。若没有识别到网络，检查系统分域 DNS 和 Tailscale 的 DNS 设置。不要将整个 `ts.net` 加入直连清单。
+
 <a id="openvpn-system-bypass"></a>
 
 ### Chrome 上外网正常，内网 Git 经系统代理返回 502

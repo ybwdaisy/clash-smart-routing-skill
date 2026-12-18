@@ -4,6 +4,8 @@
 
 支持 **Clash Verge / Rev（Mihomo）**、**macOS FlClash**、**原生 macOS Clash（`com.hako.network`，试验适配）**，以及 **Shadowrocket 配置生成**。需自备节点订阅，支持不同厂商；原订阅文件保留，本地分流规则优先执行。
 
+**Tailscale**　在 macOS 上使用 Clash Verge / Rev 时，运行 `proxy setup` 后，后台会识别当前网络的 MagicDNS 私有域名并自动直连。切换网络后会更新规则。可用 `proxy status` 查看结果。[检测条件和验证方法](skills/clash-smart-routing/references/proxy.md#tailscale)
+
 **多家公司 VPN**　本工具可以单独使用，保留现有单 OpenVPN 配置。仅解决锐捷全隧道与 Verge TUN 冲突时，可单独使用 [Multi VPN Skill](https://github.com/ybwdaisy/multi-vpn-skill)。两个工具同时运行时自动协作。在 macOS Verge/Rev 中，`vpn add .corp.example --via openvpn` 和 `vpn add .office.example --via ruijie` 分别绑定两个公司的子域。两个工具都更新后，断开公司 VPN 仍能访问解析到公网的官网，解析到内网地址的请求会被拦截。原有 `proxy intranet` 用户可以继续使用现有配置。[迁移与验证](skills/clash-smart-routing/references/proxy.md#multi-vpn)
 
 ## 交给 AI 助手配置
