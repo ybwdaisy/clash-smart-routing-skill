@@ -100,3 +100,31 @@ test('only fresh, explicitly offline zones can fall through to normal public rul
   raw.bindings[1].device='utun3';
   assert.equal(apply(config(),bridge.decode(raw,110)).rules[4],'RULE-SET,smart-routing-vpn-0,'+engine.bindingName('ruijie'));
 });
+test('parallel Tunnelblick routes use independent outbounds across swaps and disconnects',()=>{
+  const raw=fixture();
+  for(const b of raw.bindings)b.via='tunnelblick';
+  const out=apply(config(),bridge.decode(raw,110));
+  const targets=()=>out.proxies.filter(p=>p.type==='direct').map(p=>p.name);
+  const name=nic=>engine.bindingName('tunnelblick',nic);
+  assert.deepEqual(Array.from(targets()),[name('utun2'),name('utun1')]);
+  assert.equal(out.rules[4],'RULE-SET,smart-routing-vpn-0,'+name('utun2'));
+  raw.bindings[1].device='utun7';
+  apply(out,bridge.decode(raw,120));
+  assert.deepEqual(Array.from(targets()),[name('utun7'),name('utun1')]);
+  raw.bindings[0].device=null;
+  apply(out,bridge.decode(raw,125));
+  assert.deepEqual(Array.from(targets()),[name('utun7')]);
+  assert.equal(out.rules[5],'RULE-SET,smart-routing-vpn-1,REJECT');
+  apply(out,bridge.decode(raw,50000));
+  assert.equal(targets().length,0);
+  assert.equal(out.rules.at(-1),'MATCH,main');
+});
+test('Tunnelblick refuses non-utun interfaces and unrelated reserved name collisions',()=>{
+  const raw=fixture();
+  Object.assign(raw.bindings[0],{via:'tunnelblick',device:'en0'});
+  assert.throws(()=>bridge.decode(raw,110));
+  raw.bindings[0].device='utun10';
+  const c=config();
+  c.proxies.push({name:engine.bindingName('tunnelblick','utun10'),type:'direct'});
+  assert.throws(()=>apply(c,bridge.decode(raw,110)),/collision/);
+});

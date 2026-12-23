@@ -33,7 +33,7 @@ function decode(data, now = Date.now()) {
   const stale = Math.abs(now-data.generatedAt) > 45000;
   const seen = new Set();
   const bindings = data.bindings.map(({zone,via,device,dns,offline}) => {
-    if (!zones.domains.includes(zone) || seen.has(zone) || !['openvpn','ruijie','tailscale'].includes(via) ||
+    if (!zones.domains.includes(zone) || seen.has(zone) || !['openvpn','ruijie','tailscale','tunnelblick'].includes(via) ||
         (device !== null && (typeof device !== 'string' || !/^utun\d+$/.test(device))) ||
         (dns !== undefined && !net.isIP(dns))) throw Error('Invalid Multi VPN binding');
     seen.add(zone);

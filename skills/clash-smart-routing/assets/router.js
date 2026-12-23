@@ -35,7 +35,7 @@ var SmartRouting = (function () {
     if (!exists) throw new Error("Main proxy selector is missing: " + target);
     return target;
   }
-  function bindingName(via) { return "Smart Routing · VPN · " + via; }
+  function bindingName(via, device) { return "Smart Routing · VPN · " + via + (via === "tunnelblick" ? "-" + device : ""); }
   function validTailnet(name) {
     return typeof name === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/.test(name);
   }
@@ -134,7 +134,7 @@ var SmartRouting = (function () {
     var originalRules = config.rules;
     var ownedNodes = {};
     originalRules.forEach(function (line) {
-      var match = /^RULE-SET,(smart-routing-vpn-[0-9]+),(Smart Routing · VPN · (?:openvpn|ruijie|tailscale))$/.exec(line);
+      var match = /^RULE-SET,(smart-routing-vpn-[0-9]+),(Smart Routing · VPN · (?:openvpn|ruijie|tailscale|tunnelblick-utun[0-9]+))$/.exec(line);
       if (match && oldProviders[PREFIX + "ai"] && oldProviders[match[1]] && oldProviders[match[1]].type === "inline")
         ownedNodes[match[2]] = true;
     });
@@ -175,7 +175,7 @@ var SmartRouting = (function () {
       providers[key] = vpnProviderFor(bindings, index);
       if (binding.device) {
         if (!/^utun[0-9]+$/.test(binding.device)) throw new Error("Invalid VPN interface");
-        target = bindingName(binding.via);
+        target = bindingName(binding.via, binding.device);
         if (!bound[target]) {
           if (nodes.concat(groups).some(function (p) { return p.name === target; }))
             throw new Error("Reserved VPN outbound name collision");

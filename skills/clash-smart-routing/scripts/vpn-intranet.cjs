@@ -243,7 +243,7 @@ function runtimeInspector(router, now = Date.now) {
     if (sync.tailnet) bindings.push(engine.tailnetBinding(sync.tailnet));
     const bindingsMatch = bindings.every((binding,index) => {
       const key = engine.prefix + 'vpn-' + index;
-      const target = binding.device ? engine.bindingName(binding.via) : 'REJECT';
+      const target = binding.device ? engine.bindingName(binding.via, binding.device) : 'REJECT';
       const expected = engine.vpnProviderFor(bindings,index);
       const saved = ctx.config['rule-providers']?.[key];
       const i = index + 4 + (vpnInterface ? 1 : 0);
