@@ -137,6 +137,21 @@ Multi VPN 将绑定写入私有版本化规则文件。Clash 管理器负责验�
 
 快照有效且本机有受管 vpn 命令时，`proxy intranet list/add/remove` 和 `proxy doctor <地址>` 转给 vpn。精确 bypass 和旧版 JSON 诊断继续可用。卸载 Multi VPN 后，旧配置自动接回。未安装 Multi VPN 时沿用以下单 OpenVPN 流程。
 
+<a id="public-hosts"></a>
+### 公司后缀中的公网官网
+
+先更新本工具和后台管理器，再更新 Multi VPN 并重载其后台服务。仅在确认该主机应走公网、DNS 能返回公网地址后，指定完整主机名。
+
+```sh
+proxy intranet public add www.corp.example
+proxy intranet public list
+proxy doctor https://www.corp.example
+proxy doctor https://git.corp.example
+# 如需撤销，运行 proxy intranet public remove www.corp.example
+```
+
+命令委托给 `vpn public`，按最具体的公司后缀保存。只有这个主机跳过 VPN，按原国内、代理及订阅规则决定出口。`api.www.corp.example` 仍走公司 VPN。例外不修改 DNS、系统绕过列表或 `NO_PROXY`，无法修复公司 DNS 返回的错误地址。快照过期、隧道不明确或已断开时保留原有保护。旧版本地试用配置中的 `vpnPublicHosts` 在对应后缀首次使用新列表前继续生效，切换时请把该后缀下需要保留的主机全部加入新列表。
+
 <a id="vpn-intranet-zones"></a>
 
 ## 内网域名后缀（Verge/Rev）

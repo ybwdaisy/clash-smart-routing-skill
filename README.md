@@ -100,6 +100,10 @@ proxy direct list
 
 撤销时运行 `proxy direct remove example.com`。个人清单保存在本机，普通更新和 `proxy setup --fresh` 都会保留。AI、GitHub 和公司 VPN 规则仍优先。详见[个人固定直连](skills/clash-smart-routing/references/proxy.md#personal-direct)。
 
+### 公司官网和内网共用域名
+
+联动 Multi VPN 时，两端更新后可用 `proxy intranet public add www.corp.example` 让官网回到普通公网分流。`git.corp.example` 和 `api.www.corp.example` 仍走 VPN。[查看及撤销](skills/clash-smart-routing/references/proxy.md#public-hosts) · [为 iPhone 单独生成精确直连模块](skills/clash-smart-routing/references/shadowrocket.md#public-module)
+
 ### TUN 模式：与 OpenVPN / 公司内网共存
 
 Verge/FlClash 的安装流程默认不开 TUN。需要接管不遵循系统代理的程序时，可在客户端自行开启；`proxy status` 会从运行中的内核读取状态，例如：

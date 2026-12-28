@@ -8,6 +8,17 @@ node <skill-dir>/scripts/shadowrocket.cjs --input /private/path/original.conf --
 
 The input stays untouched. Export adds a marked priority block immediately after `[Rule]`, followed by a China DIRECT block, both before every original rule. Other lines, sections, policy groups, DNS settings, rewrites, comments and the fallback remain intact. Running on a previously exported file replaces its marked blocks. Ambiguous sections/fallbacks, unknown upstream syntax and reserved PROXY redefinitions stop export. Existing outputs are never overwritten.
 
+<a id="public-module"></a>
+## Private public-site exceptions
+
+Only for sites that should always use DIRECT on the phone, run the following from the skill directory with a new local output path.
+
+```sh
+node scripts/shadowrocket.cjs public-module ~/Downloads/public-www.module www.corp.example
+```
+
+You can pass several complete hostnames. The offline exporter writes exact DOMAIN rules only. Import and enable the module under Configuration → Modules, ahead of conflicting VPN modules. Verify the site and a sibling internal host on the phone. Disable the module to undo. Keep it private and separate from the remotely updated profile. This does not set up Tailscale, DNS or subnet routes.
+
 ## Public remote configuration
 
 The repository publishes `shadowrocket/smart-routing.conf` at:

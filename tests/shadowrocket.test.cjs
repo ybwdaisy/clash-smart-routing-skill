@@ -125,3 +125,19 @@ test('saving export records remote validation and DNS provenance; unsafe upstrea
     assert.ok(!fs.existsSync(path.join(root,'unsafe.conf')));assert.equal(fs.readFileSync(original,'utf8'),input);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('private public-module export is exact, offline, validated and never overwrites', t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'www-test-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'public.module');
+  for(const bad of ['*.corp.test','.corp.test','www.corp.test,PROXY','github.com','127.0.0.1','www.corp.test\n[Proxy]'])
+    assert.throws(()=>main(['public-module',file,bad]));
+  assert.throws(()=>main(['public-module',file]));
+  assert(!fs.existsSync(file));
+  assert.equal(main(['public-module',file,'WWW.corp.test.','www.corp.test','home.office.test']).exactHosts,2);
+  const content=fs.readFileSync(file,'utf8');
+  assert.deepEqual(content.trim().split('\n').filter(x=>!x.startsWith('#')),
+    ['[Rule]','DOMAIN,home.office.test,DIRECT','DOMAIN,www.corp.test,DIRECT']);
+  assert.throws(()=>main(['public-module',file,'www.other.test']),/EEXIST/);
+  assert.equal(fs.readFileSync(file,'utf8'),content);
+});

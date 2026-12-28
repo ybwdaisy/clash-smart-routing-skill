@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
-const {desiredZones, privateAddress} = require('./vpn-intranet.cjs');
+const {desiredZones, hostname, privateAddress} = require('./vpn-intranet.cjs');
 const {base} = require('./proxy-context.cjs');
 
 function directory() {
@@ -32,13 +32,20 @@ function decode(data, now = Date.now()) {
   const zones = desiredZones({domains:data.bindings.map(b=>b.zone), dnsOnly:data.dnsOnly});
   const stale = Math.abs(now-data.generatedAt) > 45000;
   const seen = new Set();
-  const bindings = data.bindings.map(({zone,via,device,dns,offline}) => {
+  const bindings = data.bindings.map(({zone,via,device,dns,offline,publicHosts}) => {
     if (!zones.domains.includes(zone) || seen.has(zone) || !['openvpn','ruijie','tailscale','tunnelblick'].includes(via) ||
         (device !== null && (typeof device !== 'string' || !/^utun\d+$/.test(device))) ||
         (dns !== undefined && !net.isIP(dns))) throw Error('Invalid Multi VPN binding');
+    if (publicHosts !== undefined) {
+      const apex = zone.replace(/^\./,'');
+      if (!Array.isArray(publicHosts) || publicHosts.length > 64 || publicHosts.some(name =>
+        hostname(name) !== name || !name.endsWith('.'+apex) || Object.hasOwn(data.hosts,name)))
+        throw Error('Invalid Multi VPN public hostname');
+    }
     seen.add(zone);
     return {zone,via,device:stale ? null : device,...(dns ? {dns} : {}),
-      ...(!stale && device === null && offline === true ? {offline:true} : {})};
+      ...(!stale && device === null && offline === true ? {offline:true} : {}),
+      ...(publicHosts !== undefined ? {publicHosts} : {})};
   }).sort((a,b)=>b.zone.length-a.zone.length || a.zone.localeCompare(b.zone));
   const hosts = Object.entries(data.hosts);
   if (hosts.length > 512 || hosts.some(([name,ip])=>name.startsWith('.') ||
@@ -58,8 +65,9 @@ function snapshot() {
 }
 
 function manages(host, data) {
-  return data?.bindings.some(({zone}) => zone.startsWith('.') ?
-    host.endsWith(zone) : host === zone || host.endsWith('.'+zone)) ?? false;
+  const match = data?.bindings.find(({zone}) => zone.startsWith('.') ?
+    host.endsWith(zone) : host === zone || host.endsWith('.'+zone));
+  return !!match && !(match.device && match.publicHosts?.includes(host));
 }
 
 function installedCLI() {

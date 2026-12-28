@@ -127,7 +127,20 @@ function argumentsOf(argv) {
   if(args['http-proxy']&&!/^https?:\/\/[^\s]+$/.test(args['http-proxy']))throw Error('Invalid HTTP proxy');
   return args;
 }
+// Private, opt-in export only. Never feed company hostnames to the public generator.
+function publicModule(output, hosts) {
+  if (!output?.endsWith('.module') || !hosts.length || hosts.length > 64)
+    throw Error('Use public-module <new-file.module> <hostname> [hostname ...]');
+  const {hostname} = require('./vpn-intranet.cjs');
+  const names = [...new Set(hosts.map(hostname))].sort();
+  const lines = ['#!name=Public WWW', '#!desc=Direct access for exact public hostnames only',
+    '[Rule]', ...names.map(name => 'DOMAIN,' + name + ',DIRECT')];
+  const outputFile = path.resolve(output);
+  fs.writeFileSync(outputFile, lines.join('\n')+'\n', {flag:'wx',mode:0o600});
+  return {outputFile, exactHosts:names.length, deviceImportAndRoutingVerificationRequired:true};
+}
 function main(argv) {
+  if (argv[0] === 'public-module') return publicModule(argv[1], argv.slice(2));
   const args=argumentsOf(argv);
   const inputFile=path.resolve(args.input || path.join(__dirname,'../assets/shadowrocket.example.conf'));
   const outputFile=path.resolve(args.output), manifestFile=outputFile+'.manifest.json';
