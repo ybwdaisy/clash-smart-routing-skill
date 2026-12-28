@@ -47,12 +47,31 @@ var SmartRouting = (function () {
     return {zone: tailnet.zone, via: "tailscale", device: tailnet.device, dns: "100.100.100.100#" + tailnet.device};
   }
   function zonePattern(domain) { return domain.charAt(0) === "." ? domain : "+." + domain; }
-  // A VPN suffix may include public sites. Only a fresh, unambiguous
-  // disconnect can fall through, and only for a resolved public destination.
-  function vpnProviderFor(bindings, index) {
+  // Connected tunnels allow exact opt-outs. On disconnect, only a fresh,
+  // unambiguous offline state may pass resolved public destinations.
+  function vpnProviderFor(bindings, index, legacyPublicHosts) {
     var b = bindings[index], zone = b.zone, apex = zone.replace(/^\./, "");
     var conditions = ["DOMAIN-SUFFIX," + apex];
     if (zone !== apex) conditions.push("NOT,((DOMAIN," + apex + "))");
+    // Fall through to ordinary routing, including past any broader VPN.
+    // Offline/stale guards and a more-specific binding still take precedence.
+    if (b.device) bindings.slice(0, index + 1).forEach(function (owner) {
+      if (!owner.device) return;
+      // An explicit list (even []) supersedes the earlier local settings list.
+      var names = owner.publicHosts;
+      if (names === undefined && legacyPublicHosts && owner.via !== "tailscale")
+        names = legacyPublicHosts;
+      if (!names) return;
+      if (!Array.isArray(names) || names.length > 128) throw new Error("Invalid VPN public hosts");
+      var suffix = "." + owner.zone.replace(/^\./, "");
+      names.forEach(function (host) {
+        if (typeof host !== "string" || host.length > 253 ||
+            !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+$/.test(host))
+          throw new Error("Invalid VPN public hostname");
+        if (host.endsWith(suffix) && host.endsWith("." + apex))
+          conditions.push("NOT,((DOMAIN," + host + "))");
+      });
+    });
     // A disconnected child must not be picked up by a broader VPN.
     bindings.slice(0, index).forEach(function (child) {
       var name = child.zone.replace(/^\./, "");
@@ -172,7 +191,7 @@ var SmartRouting = (function () {
       var pattern = zonePattern(binding.zone);
       var target = "REJECT";
       if (directZones.indexOf(pattern) < 0 && tailDomains.indexOf(pattern) < 0) throw new Error("Unknown VPN zone");
-      providers[key] = vpnProviderFor(bindings, index);
+      providers[key] = vpnProviderFor(bindings, index, settings.vpnPublicHosts);
       if (binding.device) {
         if (!/^utun[0-9]+$/.test(binding.device)) throw new Error("Invalid VPN interface");
         target = bindingName(binding.via, binding.device);

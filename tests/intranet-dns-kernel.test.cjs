@@ -86,10 +86,21 @@ test('Verge DNS suffix with split upstreams and a real service behind the local 
   }
 });
 
+test('active VPN skips only the public host even with a broader connected VPN', {skip:!fs.existsSync(core)}, async t=>{
+  const bindings=[
+    {zone:'.dev.corp.test',via:'tunnelblick',device:'utun2',publicHosts:['www.dev.corp.test']},
+    {zone:'.corp.test',via:'tunnelblick',device:'utun1'}
+  ];
+  await checkDestinations(t,bindings,[
+    ['www.dev.corp.test','1.1.1.1','NORMAL'],
+    ['deep.www.dev.corp.test','1.1.1.1','CHILD'],
+    ['git.dev.corp.test','10.0.0.1','CHILD'],
+    ['www.corp.test','1.1.1.1','PARENT'],
+    ['corp.test','1.1.1.1','NORMAL']
+  ],'CHILD');
+});
+
 test('offline child rejects private and unresolved targets, keeps public requests out of the parent VPN', {skip:!fs.existsSync(core)}, async t=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'offline-zone-'));
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const port=await httpPort(), dns=await resolver(t,false);
   const bindings=[{zone:'.dev.corp.test',via:'ruijie',device:null,offline:true},
     {zone:'.corp.test',via:'openvpn',device:'utun1'}];
   const cases=[
@@ -102,13 +113,20 @@ test('offline child rejects private and unresolved targets, keeps public request
     ['dev.corp.test','10.0.0.1','PARENT'],
     ['corp.test','10.0.0.2','NORMAL']
   ];
+  await checkDestinations(t,bindings,cases,'BLOCKED');
+});
+
+async function checkDestinations(t,bindings,cases,childTarget){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'vpn-zone-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const port=await httpPort(), dns=await resolver(t,false);
   // All exit paths terminate inside this fixture, including NORMAL.
   const cfg={port,'allow-lan':false,'log-level':'info',ipv6:true,mode:'rule',tun:{enable:false},
     dns:{enable:true,ipv6:true,'enhanced-mode':'redir-host',nameserver:[dns]},
     hosts:Object.fromEntries(cases.filter(([,ip])=>ip).map(([h,ip])=>[h,ip])),
-    'proxy-groups':['BLOCKED','PARENT','NORMAL'].map(name=>({name,type:'select',proxies:['REJECT']})),
+    'proxy-groups':[childTarget,'PARENT','NORMAL'].map(name=>({name,type:'select',proxies:['REJECT']})),
     'rule-providers':{child:engine.vpnProviderFor(bindings,0),parent:engine.vpnProviderFor(bindings,1)},
-    rules:['RULE-SET,child,BLOCKED','RULE-SET,parent,PARENT','MATCH,NORMAL']};
+    rules:['RULE-SET,child,'+childTarget,'RULE-SET,parent,PARENT','MATCH,NORMAL']};
   const file=path.join(root,'config.json');
   fs.writeFileSync(file,JSON.stringify(cfg));
   const child=cp.spawn(core,['-d',root,'-f',file],{stdio:['ignore','pipe','pipe']});
@@ -128,4 +146,4 @@ test('offline child rejects private and unresolved targets, keeps public request
       assert(log.split('\n').some(l=>l.includes(' '+name+':80 ')&&l.includes('using '+expected+'[')),name+' '+log);
     }
   }finally{child.kill('SIGTERM');await done;}
-});
+}

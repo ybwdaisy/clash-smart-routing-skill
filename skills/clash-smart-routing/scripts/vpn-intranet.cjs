@@ -210,7 +210,7 @@ function runtimeInspector(router, now = Date.now) {
     // A controller-only reload need not touch the filesystem or restart the GUI.
     if (!sync.changed && key === previousKey && now() - checkedAt < 300000) return previousResult;
     const ctx = router.load(state.selection.root);
-    const {vpnHosts = {}, vpnZones = {}, vpnInterface, vpnBindings} = appliedSettings(state);
+    const {vpnHosts = {}, vpnZones = {}, vpnInterface, vpnBindings, vpnPublicHosts} = appliedSettings(state);
     const hosts = Object.keys(vpnHosts);
     const suffixes = list => (list ?? []).map(engine.zonePattern);
     const domains = hosts.concat(suffixes(vpnZones.domains));
@@ -244,7 +244,7 @@ function runtimeInspector(router, now = Date.now) {
     const bindingsMatch = bindings.every((binding,index) => {
       const key = engine.prefix + 'vpn-' + index;
       const target = binding.device ? engine.bindingName(binding.via, binding.device) : 'REJECT';
-      const expected = engine.vpnProviderFor(bindings,index);
+      const expected = engine.vpnProviderFor(bindings,index,vpnPublicHosts);
       const saved = ctx.config['rule-providers']?.[key];
       const i = index + 4 + (vpnInterface ? 1 : 0);
       const actual = rules.rules?.[i];
@@ -262,4 +262,4 @@ function runtimeInspector(router, now = Date.now) {
   };
 }
 
-module.exports = {privateAddress, desiredHosts, desiredZones, appliedSettings, bypassNames, prepareCandidate, synchronize, runtimeInspector};
+module.exports = {hostname, privateAddress, desiredHosts, desiredZones, appliedSettings, bypassNames, prepareCandidate, synchronize, runtimeInspector};

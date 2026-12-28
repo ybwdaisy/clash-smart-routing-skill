@@ -128,3 +128,57 @@ test('Tunnelblick refuses non-utun interfaces and unrelated reserved name collis
   c.proxies.push({name:engine.bindingName('tunnelblick','utun10'),type:'direct'});
   assert.throws(()=>apply(c,bridge.decode(raw,110)),/collision/);
 });
+
+test('public hostname only skips its VPN and broader parents; nested names and stale guards stay private',()=>{
+  const raw=fixture(), host='www.dev.corp.test';
+  raw.bindings[1].publicHosts=[host];
+  const data=bridge.decode(raw,110), out=apply(config(),data);
+  assert(!bridge.manages(host,data));
+  assert(bridge.manages('nested.'+host,data));
+  assert(bridge.manages('git.dev.corp.test',data));
+  assert(bridge.manages('www.corp.test',data));
+  for(const i of [0,1]){
+    const provider=out['rule-providers']['smart-routing-vpn-'+i];
+    assert.equal(provider.behavior,'classical');
+    assert(provider.payload[0].includes('NOT,((DOMAIN,'+host+'))'));
+    assert(!provider.payload[0].includes('DOMAIN-SUFFIX,'+host));
+  }
+  assert.deepEqual(Array.from(out.rules),Array.from(apply(config(),bridge.decode(fixture(),110)).rules));
+  assert.equal(out.dns['nameserver-policy']['.dev.corp.test'],'10.1.2.3');
+  const stale=bridge.decode(raw,50000);
+  assert(bridge.manages(host,stale));
+  assert.equal(apply(config(),stale).rules[4],'RULE-SET,smart-routing-vpn-0,REJECT');
+  assert.equal(apply(config(),stale)['rule-providers']['smart-routing-vpn-0'].behavior,'domain');
+  Object.assign(raw.bindings[1],{device:null,offline:true});
+  const offline=apply(config(),bridge.decode(raw,110))['rule-providers']['smart-routing-vpn-0'];
+  assert.match(offline.payload[0],/IP-CIDR,10\.0\.0\.0/);
+  assert(!offline.payload[0].includes(host));
+});
+test('public list participates in acknowledgement; invalid or mapped names cannot become public',()=>{
+  const raw=fixture(), data=bridge.decode(raw,110), status={status:'configured',bindings:data.bindings};
+  const b=raw.bindings[0];
+  for(const bad of ['www.corp.test',['corp.test'],['badcorp.test'],['*.corp.test'],['bad,DIRECT.corp.test'],['WWW.corp.test'],[null],Array(65).fill('www.corp.test')]){
+    b.publicHosts=bad;
+    assert.throws(()=>bridge.decode(raw,110));
+  }
+  b.publicHosts=['www.corp.test'];
+  const changed=bridge.decode(raw,110);
+  assert.equal(bridge.acknowledgement(changed,status).fingerprint,null);
+  raw.hosts['www.corp.test']='10.0.0.2';
+  assert.throws(()=>bridge.decode(raw,110));
+});
+test('local public-host settings survive upgrade, explicit binding list replaces them',()=>{
+  const bindings=bridge.decode(fixture(),110).bindings, names=['www.corp.test'];
+  assert(engine.vpnProviderFor(bindings,1,names).payload[0].includes('DOMAIN,www.corp.test'));
+  bindings[1].publicHosts=[];
+  assert.equal(engine.vpnProviderFor(bindings,1,names).behavior,'domain');
+});
+test('proxy intranet public forwards to the optional Multi VPN CLI only',async t=>{
+  const cli=require(scripts+'proxy-cli.cjs');
+  t.mock.method(bridge,'active',()=>true);
+  t.mock.method(bridge,'forward',args=>args);
+  const args=['public','add','www.corp.test'];
+  assert.deepEqual(await cli.main(['intranet',...args]),args);
+  bridge.active.mock.mockImplementation(()=>false);
+  await assert.rejects(cli.main(['intranet',...args]),/Multi VPN/);
+});
