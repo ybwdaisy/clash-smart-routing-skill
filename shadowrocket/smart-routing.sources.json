@@ -1,13 +1,13 @@
 {
   "format": 1,
-  "sourceCommit": "493bc1a9ecdf62a9d064d6af0f69cf8d486e73ce",
+  "sourceCommit": "b401666bb9e2941e3690b8e852e41ca9e3ca7b84",
   "updateURL": "https://raw.githubusercontent.com/ybwdaisy/clash-smart-routing-skill/main/shadowrocket/smart-routing.conf",
-  "outputSha256": "b22e150908f87ca03f0a44814ce7ed17ec4e4e305ee0bbb4a7ab6c7962eb8b49",
+  "outputSha256": "04759c39315cc79236abf02333770002cda28c8929e2df1304eb302cef5544e1",
   "baseSha256": "f26d0ef8144ba0a4955eb63951ab127719c7c0257d3c70a3f8949fc8e8ed97df",
   "sources": {
     "ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.list",
-      "sha256": "ec9bd031426ba7a1f8b3261d18bf1d79de5ce6bb4516bb9300683b65d7f08d8b"
+      "sha256": "ac3d120373edd73fcb90e49b564b7e8038d1ccbe32f51232c3d277e505f9d253"
     },
     "apple-ai": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-intelligence.list",
@@ -15,23 +15,23 @@
     },
     "github": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github.list",
-      "sha256": "df4830f1c82e3e5bfef499d48a9540e948bdb83235f1c3fd311780691bfd7fc0"
+      "sha256": "c054d358e0ae0d07f18a48e6da19c6ac1d5d193a20e7520d54226509ab662c9a"
     },
     "private": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.list",
-      "sha256": "db9b2da8d7e90f09e183dcde096f72adaacd8de21e0f09d364b413085ecb7b57"
+      "sha256": "96cc92e8f14f7dfe47f34c4fb1699e27f5a0d4fb2b3ca9d8b057bcdce68c1ddc"
     },
     "baidu": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/baidu.list",
-      "sha256": "2530928bdfac8d8ff2b20515427846af81eb9c09ed88e89fb0a7d34ded6a63a3"
+      "sha256": "96f8f66528baa6f7cd8e715d9c88c8d8685bd9819c158f06ecd42533cb44cd83"
     },
     "icloud": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/icloud.list",
-      "sha256": "c7ad31208abbb74cb84f446b41e4f37a1086401e374f7825d73e79be1eea6e88"
+      "sha256": "9647ff5135eae6dfe09f9b9a8cf6295515121a2f3d77555cbc21616f96b5bce9"
     },
     "apple-dev": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-dev.list",
-      "sha256": "028f0ab6829bcee63ac28e5046a10d36094c604b99f2e0b713f31ce85e03bb6c"
+      "sha256": "7abc9a3bd3011fcc74d85c5622c0b3080adf78193b87e8569ed8df0f9d937581"
     },
     "apple-update": {
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-update.list",
