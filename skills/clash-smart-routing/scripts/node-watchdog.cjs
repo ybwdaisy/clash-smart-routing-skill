@@ -4,6 +4,7 @@
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), cp = require('node:child_process');
 const router = require('./clash-router.cjs'), recovery = require('./node-recovery.cjs');
 const follow = require('./client-follow.cjs');
+const {policy} = require('./recovery-policy.cjs');
 const LABEL = 'io.github.clash-smart-routing.node-watchdog';
 const MINUTE = 60000;
 const DEFAULTS = Object.freeze({interval: MINUTE, failures: 2, logWindow: 90 * 1000,
@@ -20,10 +21,39 @@ function readState(ctx) {
   if (s.version !== 1 || !Array.isArray(s.attempts) || !Array.isArray(s.transportEvents)) throw Error('Unsupported watchdog state');
   return s;
 }
-function appRunning() {
+function appRunning(agy) {
   const result = cp.spawnSync('/bin/ps', ['-axo', 'comm='], {encoding: 'utf8', timeout: 3000});
   if (result.status !== 0) throw Error('Cannot determine whether the app is running');
-  return result.stdout.split('\n').some(line => /\/(?:ChatGPT|Codex)\.app\/Contents\/MacOS\/(?:ChatGPT|Codex)$/.test(line.trim()));
+  return result.stdout.split('\n').some(line => {
+    const executable = line.trim();
+    return /\/(?:ChatGPT|Codex)\.app\/Contents\/MacOS\/(?:ChatGPT|Codex)$/.test(executable) ||
+      (agy && /\/(?:Antigravity\.app\/Contents\/MacOS\/Antigravity|agy)$/.test(executable));
+  });
+}
+// Only inspect new records. Keep file positions, never log text or credentials.
+function locationSignal(state, home = os.homedir()) {
+  const files = ['Library/Logs/Antigravity/language_server.log', 'Library/Logs/Antigravity/main.log',
+    '.gemini/antigravity-cli/cli.log'];
+  const next = {};
+  let found = false;
+  for (const file of files) {
+    let fd;
+    try {
+      fd = fs.openSync(path.join(home, file), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.uid !== process.getuid()) continue;
+      next[file] = {ino: st.ino, offset: st.size};
+      const before = state.agyOffsets?.[file];
+      if (!before || before.ino !== st.ino || before.offset >= st.size) continue;
+      const size = Math.min(128 * 1024, st.size - before.offset), data = Buffer.alloc(size);
+      const bytes = fs.readSync(fd, data, 0, size, st.size - size);
+      if (/User location is not supported for the API use/i.test(data.toString('utf8', 0, bytes))) found = true;
+    } catch {
+      // Optional logs can be absent, rotated, or unreadable.
+    } finally { if (fd !== undefined) fs.closeSync(fd); }
+  }
+  state.agyOffsets = next;
+  return found;
 }
 function transportEvent(row) {
   if (row.target !== 'codex_core::responses_retry' || !['WARN', 'ERROR'].includes(row.level)) return null;
@@ -85,7 +115,13 @@ async function cycle(ctx, api, state, deps = {}, options = DEFAULTS) {
       cooldownUntil: s.cooldownUntil ? new Date(s.cooldownUntil).toISOString() : null, attemptsPastHour: s.attempts.length});
     persist(s, report); return {state: s, report};
   }
-  if (!running()) { s.failures = 0; s.transportEvents = []; return finish('idle-app-closed'); }
+  const preferences = policy();
+  const {regions, agyChecks} = preferences;
+  report.regions = regions;
+  report.agyChecks = agyChecks;
+  if (!agyChecks) delete s.agyOffsets;
+  let locationError = agyChecks && (deps.locationSignal || locationSignal)(s);
+  if (!running(agyChecks)) { s.failures = 0; s.transportEvents = []; return finish('idle-app-closed'); }
   const signals = logs(s, now);
   s.logCursor = signals.cursor;
   s.transportEvents = [...s.transportEvents, ...signals.events].filter(e => e.at >= now - options.logWindow && e.at <= now).slice(-64);
@@ -100,7 +136,7 @@ async function cycle(ctx, api, state, deps = {}, options = DEFAULTS) {
     const config = await api('GET', '/configs');
     if (config.mode !== 'rule') { s.failures = 0; return finish('paused-non-rule-mode'); }
     proxies = (await api('GET', '/proxies')).proxies;
-    plan = recovery.inspect(ctx, proxies);
+    plan = recovery.inspect(ctx, proxies, undefined, preferences);
     if (!plan.mainUsesAutomaticGroup) { s.failures = 0; return finish('paused-main-not-automatic'); }
     current = recovery.resolve(proxies, plan.main);
   } catch { s.failures = 0; return finish('paused-client-or-selection-unavailable'); }
@@ -109,23 +145,30 @@ async function cycle(ctx, api, state, deps = {}, options = DEFAULTS) {
   const observedSelection = JSON.stringify([plan.main, proxies[plan.main].now, plan.originalFixed, current.node]);
   if (s.observedSelection && s.observedSelection !== observedSelection) {
     s.failures = 0; s.transportEvents = []; sustainedLogFailure = false;
+    locationError = false;
     report.recentCodexTransportErrors = 0;
   }
   s.observedSelection = observedSelection;
   let p;
-  try { p = await probe(ctx, api, plan.main, current.node, {via: plan.latencyGroup}); }
+  try { p = await probe(ctx, api, plan.main, current.node, {via: plan.latencyGroup, agyChecks}); }
   catch { s.failures = 0; return finish('paused-probe-unavailable'); }
   if (!p || typeof p.publicEndpointReachable !== 'boolean') { s.failures = 0; return finish('paused-probe-unavailable'); }
   report.probe = p;
   const kind = probeKind(p);
   if (kind === 'transport-failure') s.failures = now - s.lastCheck <= options.interval * 3 ? s.failures + 1 : 1;
   else s.failures = 0;
-  const trigger = sustainedLogFailure ? 'codex-transport-errors' : s.failures >= options.failures ? 'repeated-public-transport-failure' : null;
+  // A fixed node inside the configured regions fell back outside them.
+  // A deliberate pin outside the list alone must not trigger a switch.
+  const drift = regions.includes(recovery.region(plan.originalFixed)) && !regions.includes(recovery.region(current.node));
+  const trigger = locationError ? 'agy-location-unsupported' : drift ? 'automatic-region-drift' :
+    sustainedLogFailure ? 'codex-transport-errors' : s.failures >= options.failures ? 'repeated-public-transport-failure' : null;
   if (!trigger) return finish(kind === 'healthy' ? 'healthy' : kind === 'transport-failure' ? 'confirming-failure' : 'needs-attention-' + kind);
   // A local curl/listener failure or an unverified route must not be "fixed" by changing nodes.
   if (['local-probe-unavailable', 'route-unverified'].includes(kind)) return finish('needs-attention-' + kind);
   const fresh = (await api('GET', '/proxies')).proxies;
-  if (fresh[plan.main]?.now !== plan.latencyGroup || (fresh[plan.latencyGroup]?.fixed || null) !== plan.originalFixed) {
+  if (!plan.candidates.some(c => c.name !== current.node)) return finish('no-matching-candidate', {trigger});
+  if (JSON.stringify(preferences) !== JSON.stringify(policy()) || fresh[plan.latencyGroup]?.now !== current.node ||
+      fresh[plan.main]?.now !== plan.latencyGroup || (fresh[plan.latencyGroup]?.fixed || null) !== plan.originalFixed) {
     s.failures = 0; return finish('paused-selection-changed');
   }
   if (now < s.cooldownUntil) return finish('cooldown', {trigger});
@@ -245,4 +288,4 @@ async function stopService() {
 }
 if (require.main === module) main(process.argv.slice(2)).then(r => { if (r) console.log(JSON.stringify(r, null, 2)); })
   .catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = {DEFAULTS, emptyState, probeKind, transportEvent, logSignals, cycle, launchPlist, main, LABEL};
+module.exports = {locationSignal, DEFAULTS, emptyState, probeKind, transportEvent, logSignals, cycle, launchPlist, main, LABEL};

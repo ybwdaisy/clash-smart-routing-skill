@@ -49,16 +49,22 @@ proxy                    # 开启当前终端代理
 proxy off                # 只关闭当前终端，直到 proxy on
 proxy status             # 当前 App、端口、TUN 开关与网卡、终端/GUI/后台状态
 proxy doctor git.corp.example.test  # 换成实际域名；HTTP 服务请带 http://
-proxy recover            # 三站双轮筛选后选择节点，失败回退
+proxy region list        # 查看可选地区和当前偏好
+proxy plan               # 预览测速结果，保留当前节点
+proxy recover            # 双轮筛选后选择节点，失败回退
 proxy auto status        # 自动恢复状态；on/off 控制开关
 proxy monitor status     # 省流学习状态；on/off 控制开关
 proxy audit              # 查看当前代理大流量
 proxy config verify      # 核验分流规则
 ```
 
-自动恢复每分钟检测 ChatGPT、Google、GitHub；连续传输失败时，先给最多 12 个非香港候选做三站双轮检测，再切换一次到已验证的节点。预筛不改变当前节点；成功后冷却 10 分钟，失败回退并冷却 30 分钟，每小时最多 3 轮。`proxy auto status` 查看状态，`proxy auto off` 暂停。
+**可选地区**　默认不设地区偏好，沿用排除香港的规则。运行 `proxy region set US` 限定美国，或用 `proxy region set US JP SG` 在三个地区一起择优。`proxy region reset` 恢复默认。设置仅影响 `proxy plan`、`proxy recover` 和后台恢复，不改订阅、当前节点或原生自动组。没有匹配项时保留原选择。地区取自节点名称，原生自动组超时后仍可能暂时跨区。
 
-当前后台恢复以 Codex／ChatGPT 桌面进程为运行条件，并支持 Codex 传输错误日志触发；详细条件见[自动恢复说明](skills/clash-smart-routing/references/node-recovery.md#自动检测与恢复macos)。`proxy check` / `proxy recover` 可随时手动执行。公开端点探测通过后，仍需在实际使用的 AI 服务中验证登录和请求。
+**可选 Antigravity 检测**　默认关闭。`proxy auto agy on` 增加两个公开端点检测，并允许后台在本机识别新增的地区限制报错。`proxy auto agy off` 关闭这项检测。地区偏好与此开关相互独立。详见[用法与边界](skills/clash-smart-routing/references/node-recovery.md#recovery-regions)。
+
+自动恢复默认每分钟检测 ChatGPT、Google、GitHub；连续传输失败时，先给最多 12 个非香港候选做三站双轮检测，再切换一次到已验证的节点。预筛不改变当前节点；成功后冷却 10 分钟，失败回退并冷却 30 分钟，每小时最多 3 轮。`proxy auto status` 查看状态，`proxy auto off` 暂停。
+
+默认后台恢复以 Codex／ChatGPT 桌面进程为运行条件，并支持 Codex 传输错误日志触发；详细条件见[自动恢复说明](skills/clash-smart-routing/references/node-recovery.md#自动检测与恢复macos)。`proxy check` / `proxy recover` 可随时手动执行。公开端点探测通过后，仍需在实际使用的 AI 服务中验证登录和请求。
 
 保留「主组 → 自动选择 → 固定节点」习惯，AI 跟随主界面；恢复候选排除香港，失败回退原节点。安装失败由独立保护进程恢复 Clash Verge。两款 App 同时开或都关闭时暂停，不猜测客户端。GUI 使用系统代理；`launchctl` 环境只影响新进程，已运行 App 必要时需重启。Verge/FlClash 默认不开 TUN，无法接管忽略系统代理的 App；原生 Clash 是需单独授权的 VPN 模式。
 

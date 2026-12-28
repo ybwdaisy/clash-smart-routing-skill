@@ -1,6 +1,13 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const context = require('../skills/clash-smart-routing/scripts/proxy-context.cjs');
+// Never let personal recovery preferences affect fixture results.
+let settings;
+test.beforeEach(t => {
+  settings = {};
+  t.mock.method(context, 'readSettingsForEdit', () => settings);
+});
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), cp = require('node:child_process');
 const {cycle, emptyState, probeKind, transportEvent, logSignals, launchPlist, DEFAULTS} = require('../skills/clash-smart-routing/scripts/node-watchdog.cjs');
 const {engine} = require('../skills/clash-smart-routing/scripts/clash-router.cjs');
@@ -170,4 +177,50 @@ test('service HTTP rejections without a transport failure do not trigger node ch
   f.deps.probe = async () => ({...good,serviceChecks:[{publicEndpointReachable:false,routeVerified:true,httpStatus:429},good,good]});
   const r = await cycle(f.ctx,f.api,{...emptyState(),failures:8,lastCheck:f.base-DEFAULTS.interval},f.deps);
   assert.equal(r.report.status,'needs-attention-service-response');assert.equal(f.attempts(),0);
+});
+test('AGY detection checks new region errors only and keeps no plaintext', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-tests-'));
+  t.after(() => fs.rmSync(home, {recursive:true, force:true}));
+  const file = path.join(home, 'Library/Logs/Antigravity/language_server.log');
+  fs.mkdirSync(path.dirname(file), {recursive:true});
+  const scan = require('../skills/clash-smart-routing/scripts/node-watchdog.cjs').locationSignal;
+  const state = {}, msg = 'User location is not supported for the API use.';
+  fs.writeFileSync(file, msg);
+  assert.equal(scan(state, home), false);
+  fs.appendFileSync(file, ' HTTP 400 INVALID_ARGUMENT\n429 quota exceeded\n');
+  assert.equal(scan(state, home), false);
+  fs.appendFileSync(file, msg);
+  assert.ok(scan(state, home));
+  assert.ok(!scan(state, home));
+  assert.ok(!JSON.stringify(state).includes(msg));
+});
+test('correct only fallback away from allowed pin, honor cooldown, and reload reset without restart', async () => {
+  const f = fixture();
+  f.deps.probe = async () => ({publicEndpointReachable:true, routeVerified:true});
+  f.deps.locationSignal = () => { throw Error('disabled log reader'); };
+  settings.recoveryRegions = ['JP'];
+  f.proxies.Auto.now = '美国1';
+  f.proxies.Auto.fixed = '美国1';
+  assert.equal((await cycle(f.ctx, f.api, emptyState(), f.deps)).report.status, 'healthy');
+  f.proxies.Auto.fixed = '日本1';
+  const drift = await cycle(f.ctx, f.api, emptyState(), f.deps);
+  assert.equal(drift.report.trigger, 'automatic-region-drift');
+  assert.equal(f.attempts(), 1);
+  f.advance(DEFAULTS.interval);
+  assert.equal((await cycle(f.ctx, f.api, drift.state, f.deps)).report.status, 'cooldown');
+  delete settings.recoveryRegions;
+  assert.equal((await cycle(f.ctx, f.api, drift.state, f.deps)).report.status, 'healthy');
+  assert.equal(f.attempts(), 1);
+});
+test('opt-in AGY location failure triggers recovery unless all alternatives are filtered out', async () => {
+  const f = fixture();
+  f.deps.probe = async () => ({publicEndpointReachable:true, routeVerified:true});
+  f.deps.locationSignal = () => true;
+  settings = {agyChecks:true, recoveryRegions:['JP']};
+  assert.equal((await cycle(f.ctx, f.api, emptyState(), f.deps)).report.status, 'no-matching-candidate');
+  assert.equal(f.attempts(), 0);
+  settings.recoveryRegions = ['JP','US'];
+  const r = await cycle(f.ctx, f.api, emptyState(), f.deps);
+  assert.equal(r.report.trigger, 'agy-location-unsupported');
+  assert.equal(f.attempts(), 1);
 });

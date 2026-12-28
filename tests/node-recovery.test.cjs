@@ -1,6 +1,13 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const context = require('../skills/clash-smart-routing/scripts/proxy-context.cjs');
+// Never let personal recovery preferences affect fixture results.
+let settings;
+test.beforeEach(t => {
+  settings = {};
+  t.mock.method(context, 'readSettingsForEdit', () => settings);
+});
 const {isHongKong, region, resolve, inspect, measure, pool, restore, run, argsOf} = require('../skills/clash-smart-routing/scripts/node-recovery.cjs');
 const {engine} = require('../skills/clash-smart-routing/scripts/clash-router.cjs');
 const copy = x => JSON.parse(JSON.stringify(x));
@@ -51,7 +58,7 @@ function fixture(overrides = {}) {
   return {ctx, proxies, api, calls, deps};
 }
 test('region labels report metadata without determining candidate eligibility', () => {
-  for (const name of ['香港 日本', '🇭🇰 USA', 'HK01 JP', 'HKG-01 TW', 'Hong Kong-US', 'HongKong01 日本', 'Singapore', 'Australia', 'Jupiter']) assert.equal(region(name), null, name);
+  for (const name of ['香港 日本', '🇭🇰 USA', 'HK01 JP', 'HKG-01 TW', 'Hong Kong-US', 'HongKong01 日本', 'SG via US', 'Jupiter', 'AUSpicious']) assert.equal(region(name), null, name);
   for (const name of ['日本1', '🇯🇵 node', 'JP01', 'Japan-2']) assert.equal(region(name), 'JP', name);
   for (const name of ['台湾1', '台灣2', '臺灣3', '🇹🇼 node', 'TW-01', 'Taiwan 2']) assert.equal(region(name), 'TW', name);
   for (const name of ['美国1', '美國2', '🇺🇸 node', 'US01', 'USA-2', 'United States']) assert.equal(region(name), 'US', name);
@@ -276,4 +283,53 @@ test('public probes correlate each service host and distinguish ranged 206 from 
     status=500;assert.equal((await publicProbe({},api,'Main','Node',opts)).publicEndpointReachable,false);
     status=204;const google=await publicProbe({},api,'Main','Node',{url:'https://www.google.com/generate_204',expectedStatus:204,via:'Auto',head:true});assert.equal(google.publicEndpointReachable,true);assert.equal(google.routeVerified,true);
   }finally{cp.spawn=original}
+});
+test('region names, codes and flags are conservative on ambiguous relays', () => {
+  for (const name of ['新加坡', 'Singapore-2', '🇸🇬 1', 'ＳＧ-01', 'X_SGP_3']) assert.equal(region(name), 'SG');
+  assert.equal(region('Australia'), 'AU');
+  assert.equal(region('Japan 10GB'), 'JP');
+  assert.equal(region('印度尼西亚'), 'ID');
+  assert.equal(region('US via JP'), null);
+  assert.equal(region('香港中转 新加坡'), null);
+});
+test('only configured regions are tested, with no priority based on argument order', async () => {
+  settings.recoveryRegions = ['US','SG'];
+  const f = fixture({delays: {Singapore: 30, '日本 1': 5}});
+  const r = await run(f.ctx, f.api, 'recover', {}, f.deps);
+  assert.equal(r.selected, 'Singapore');
+  assert.deepEqual(r.measurements.map(m => m.name), ['美国 1', 'Singapore']);
+  assert.equal(r.qualified, 2);
+  assert.equal(r.serviceChecks.length, 3);
+  assert.equal(f.proxies.Main.now, 'Auto');
+});
+test('no matches leave selection untouched and check remains available', async () => {
+  settings.recoveryRegions = ['DE'];
+  const f = fixture();
+  const r = await run(f.ctx, f.api, 'recover', {}, f.deps);
+  assert.equal(r.status, 'no-matching-candidate');
+  assert.ok(f.calls.every(c => c.method === 'GET' && c.route === '/proxies'));
+  assert.equal((await run(f.ctx, f.api, 'check', {}, f.deps)).status, 'public-endpoint-ok');
+});
+test('region preference edits during preflight cancel recovery even when best is still eligible', async () => {
+  settings.recoveryRegions = ['JP','US'];
+  const f = fixture({onDelay: () => { settings.recoveryRegions = ['JP']; }});
+  await assert.rejects(run(f.ctx, f.api, 'recover', {}, f.deps), /changed/);
+  assert.ok(f.calls.every(c => c.method === 'GET'));
+});
+test('AGY transport checks are opt-in and independent of region', async () => {
+  settings.agyChecks = true;
+  const f = fixture();
+  const r = await run(f.ctx, f.api, 'plan', {}, f.deps);
+  assert.equal(r.tested, 4);
+  assert.equal(r.best.rounds[0].length, 5);
+  assert.ok(r.best.rounds[1].slice(3).every(x => x.expectedStatus === 404));
+  assert.ok(f.calls.every(c => c.method === 'GET'));
+});
+test('changing the filter after a pin rolls back the earlier choice', async () => {
+  settings.recoveryRegions = ['JP','US'];
+  const f = fixture({afterPut: () => { settings.recoveryRegions = ['SG']; }});
+  const result = await run(f.ctx, f.api, 'recover', {}, f.deps);
+  assert.equal(result.status, 'verification-failed');
+  assert.equal(result.rollback.restored, true);
+  assert.equal(f.proxies.Auto.fixed, undefined);
 });
