@@ -104,6 +104,18 @@ proxy direct list
 
 联动 Multi VPN 时，两端更新后可用 `proxy intranet public add www.corp.example` 让官网回到普通公网分流。`git.corp.example` 和 `api.www.corp.example` 仍走 VPN。[查看及撤销](skills/clash-smart-routing/references/proxy.md#public-hosts) · [为 iPhone 单独生成精确直连模块](skills/clash-smart-routing/references/shadowrocket.md#public-module)
 
+### Tailscale 与 Clash TUN 同开时，Chrome 打不开外网
+
+如果开系统代理正常、关掉后只有部分网站打不开，可先运行 `proxy tun-dns check`。当 Tailscale 接管全部 DNS，且 Clash 能为公网生成 Fake-IP 时，可选择在这台 Mac 上安装分域守护。
+
+```sh
+proxy tun-dns check       # 只读预检
+proxy tun-dns install     # 可选，需要管理员认证
+proxy tun-dns status      # 查看最近一次生效状态
+```
+
+守护只移除 Tailscale 的全域匹配，保留 MagicDNS 和其他分域。退出 TUN 时恢复原匹配。普通安装不会启用它，卸载用 `proxy tun-dns uninstall`。[支持范围、回退和 Chrome 验收](skills/clash-smart-routing/references/proxy.md#tun-dns)
+
 ### TUN 模式：与 OpenVPN / 公司内网共存
 
 Verge/FlClash 的安装流程默认不开 TUN。需要接管不遵循系统代理的程序时，可在客户端自行开启；`proxy status` 会从运行中的内核读取状态，例如：
