@@ -1,17 +1,22 @@
 'use strict';
 const fs=require('node:fs'),cp=require('node:child_process');
 const c=require('./proxy-context.cjs'),r=require('./clash-router.cjs'),manager=require('./proxy-manager.cjs');
+const recoveryPolicy=require('./recovery-policy.cjs');
 function workerReport(state,kind){if(state?.phase!=='ready')return null;const file=require('node:path').join(state.selection.root,'smart-routing-state',kind==='recovery'?'node-watchdog-report.json':'monitor-report.json');try{return JSON.parse(fs.readFileSync(file,'utf8'))}catch{return null}}
 async function status(){
  const state=await c.discover(),cached=c.read('runtime.json'),expected=c.variables(state),actual=Object.fromEntries(c.KEYS.map(k=>[k,c.launchctl('getenv',k)]));
  return {...state,selectionMode:'automatic',manager:manager.serviceStatus(),eventMode:cached?.eventMode||'not-running',metrics:cached?.metrics,
   shell:{optOut:process.env.PROXY_SHELL_MODE==='off',matches:c.KEYS.every(k=>(process.env[k]||null)===expected[k])},launchd:{matches:c.KEYS.every(k=>actual[k]===expected[k]),existingAppsNeedRestart:true},
-  workers:cached?.workers||{},vpnIntranet:state.generation && state.generation===cached?.generation ? cached.vpnIntranet : undefined,recovery:workerReport(state,'recovery'),learning:workerReport(state,'learning')};
+  recoveryPolicy:recoveryPolicy.policy(),workers:cached?.workers||{},vpnIntranet:state.generation && state.generation===cached?.generation ? cached.vpnIntranet : undefined,recovery:workerReport(state,'recovery'),learning:workerReport(state,'learning')};
 }
 function summary(s,brief=false){const lines=['当前客户端：'+(s.clientName||'未确定')+'（自动跟随）'];
  if(s.phase==='ready')lines.push('代理端口：HTTP '+s.ports.http+(s.ports.socks?' / SOCKS '+s.ports.socks:''));else lines.push('状态：'+s.phase+(s.reason?'（'+s.reason+'）':''));
  lines.push('TUN 虚拟网卡：'+(s.tun?.enabled===true?'已开启':s.tun?.enabled===false?'已关闭':'未知')+(s.tun?.enabled===true&&s.tun.device?'（'+s.tun.device+'）':''));
  lines.push('当前终端：'+(s.shell.optOut?'已关闭':s.shell.matches?'已同步':'未同步；运行 proxy on'), 'GUI 网络：'+(s.transport==='native-vpn'?(s.vpn?.connected?'原生 VPN 已连接':'原生 VPN 未连接'):(s.systemProxy?.matches?'系统代理已同步':s.tun?.enabled===true?'TUN 已开启；系统代理未开启或不匹配':'系统代理未就绪')), '新 GUI 进程环境：'+(s.launchd.matches?'已同步':'未同步'));
+ if(s.recoveryPolicy){
+  const last=s.workers?.recovery?.enabled&&s.recovery?.selectedNode;
+  lines.push(recoveryPolicy.describe(s.recoveryPolicy.regions)+(s.recoveryPolicy.agyChecks?' · AGY 检测已开启':'')+(last?' · 上次检测 '+last:''));
+ }
  if(!brief && s.vpnIntranet && s.vpnIntranet.status!=='disabled'){
   const labels={'stale':'VPN 规则已过期，受管域名暂时拒绝访问','configured':'配置已应用，内网服务未验证','runtime-mismatch':'运行配置与内网设置不一致','waiting-for-verge':'等待 Clash Verge','sync-failed':'配置同步或核验失败'};
   if(s.vpnIntranet.tailnet && s.vpnIntranet.status==='configured')
@@ -70,8 +75,10 @@ function intranet(args){
  });
 }
 async function main(argv){const args=[...argv],command=args.shift()||'on';
+ if(command==='region')return recoveryPolicy.command(args);
+ if(command==='auto' && args[0]==='agy')return recoveryPolicy.agyCommand(args.slice(1));
  if(command==='direct')return require('./proxy-direct.cjs').command(args);
- if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|direct|intranet|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy direct list | add/remove <domain> (Verge/Rev, includes subdomains)\nproxy intranet list | add/remove <suffix> [--dns-only] (Multi VPN: add <suffix> --via openvpn|ruijie|tailscale)\nproxy intranet public list | add/remove <hostname> (Multi VPN)\nproxy intranet bypass add/remove <host or HTTP(S) origin>\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
+ if(['help','--help','-h'].includes(command))return 'proxy [on|off|status|region|direct|intranet|doctor|check|recover|auto|monitor|config|audit|exec|setup|uninstall]\nproxy region list | set <code> [...] | reset (filter recovery only, excludes HK)\nproxy auto agy on|off|status (optional Antigravity probes and local error detection)\nproxy direct list | add/remove <domain> (Verge/Rev, includes subdomains)\nproxy intranet list | add/remove <suffix> [--dns-only] (Multi VPN: add <suffix> --via openvpn|ruijie|tailscale)\nproxy intranet public list | add/remove <hostname> (Multi VPN)\nproxy intranet bypass add/remove <host or HTTP(S) origin>\nproxy doctor <host or HTTP(S) origin> [--json] checks intranet DNS, routes and service access.\nBare proxy enables this terminal. proxy off affects this terminal only.\nproxy setup --fresh rebuilds legacy proxy configuration after backup (Verge/Rev); add --dry-run to preview.\nproxy setup --dry-run previews installation; proxy setup --rollback restores the last transaction.\nproxy check --gui probes a new native process using system proxy and launchd environment.';
  const bridge=require('./multi-vpn.cjs');
  if(command==='intranet'){
   if(bridge.active() && ['list','add','remove','public'].includes(args[0] || 'list'))
@@ -116,7 +123,7 @@ async function main(argv){const args=[...argv],command=args.shift()||'on';
  }
  if(command==='audit')return require('./traffic-audit.cjs').main(args);
  if(command==='export'&&args.shift()==='shadowrocket')return require('./shadowrocket.cjs').main(args);
- throw Error('Commands: setup, on, off, status, direct, doctor, check, recover, plan, rollback, config, auto, monitor, env, exec, audit, export, uninstall');
+ throw Error('Commands: setup, on, off, status, region, direct, doctor, check, recover, plan, rollback, config, auto, monitor, env, exec, audit, export, uninstall');
 }
 if(require.main===module)main(process.argv.slice(2)).then(result=>{if(result!==undefined)console.log(typeof result==='string'?result:JSON.stringify(result,null,2))}).catch(e=>{console.error(e.message);process.exitCode=1});
 module.exports={main,status,summary,feature};

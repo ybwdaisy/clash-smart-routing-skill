@@ -219,6 +219,8 @@ proxy doctor http://git.example.com
 | 核对分流规则或当前流量 | `proxy config verify`、`proxy audit`。切换订阅后先核验。 |
 | 检查外网和 GUI | `proxy check` 检查当前 ChatGPT 公共端点；`proxy check --gui` 用新 GUI 进程探测。 |
 | 临时给一个命令传递代理 | `proxy exec -- <命令>`。其他工具可以读取 `proxy env --json`。 |
+| 恢复候选地区 | `proxy region list` 查看当前设置和支持的代码，`proxy region set US JP SG` 在指定地区一起择优，`proxy region reset` 取消限制。默认排除香港。仅影响下次预览和恢复。[完整用法](node-recovery.md#recovery-regions) |
+| Antigravity 检测 | `proxy auto agy status` 查看状态，`on` / `off` 开关额外公开探测与本地地区报错检测，默认关闭。 |
 | 检查及恢复节点 | `proxy plan` 预览，`proxy recover` 执行恢复，`proxy rollback` 回退节点选择。[恢复条件和频率](node-recovery.md#自动检测与恢复macos) |
 | 管理后台功能 | `proxy auto status` 查自动恢复，`proxy monitor status` 查省流学习。对应子命令接受 `on`、`off`。 |
 | 管理规则 | `proxy config plan`、`proxy config apply`、`proxy config verify`、`proxy config rollback`。FlClash 首次启用见 [FlClash 说明](flclash.md)。 |

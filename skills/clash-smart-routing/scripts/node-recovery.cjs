@@ -11,23 +11,17 @@ const SERVICES = Object.freeze([
   {name: 'Google', url: 'https://www.google.com/generate_204', status: 204},
   {name: 'GitHub', url: 'https://github.com/robots.txt', status: 200}
 ]);
+const {region, isHongKong, policy, describe} = require('./recovery-policy.cjs');
+// The uncredentialed API roots return 404. This verifies transport only.
+const AGY = {name: 'AGY transport', url: 'https://daily-cloudcode-pa.googleapis.com/', status: 404, head: true};
+const CHANNEL = {name: 'AGY channel', url: 'https://jetski-webchannel.googleapis.com/', status: 404, head: true};
+const services = agy => agy ? [...SERVICES, AGY, CHANNEL] : SERVICES;
 const PREFLIGHT_LIMIT = 12, SERVICE_TIMEOUT_MS = 7000;
 const NON_PROXY = /^(Direct|Reject|RejectDrop|Pass|Dns|Compatible)$/i;
 const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const routeFor = name => '/proxies/' + encodeURIComponent(name);
 
-function isHongKong(name) {
-  return /香港|🇭🇰|(^|[^A-Za-z])(?:HKG?|Hong[ _-]*Kong)([^A-Za-z]|$)/i.test(String(name).normalize('NFKC'));
-}
-function region(name) {
-  const s = String(name).normalize('NFKC');
-  if (isHongKong(s)) return null;
-  if (/日本|🇯🇵|\bJapan\b|\b(?:JP|JPN)(?=[\d\W_]|$)/i.test(s)) return 'JP';
-  if (/台湾|台灣|臺灣|🇹🇼|\bTaiwan\b|\b(?:TW|TWN)(?=[\d\W_]|$)/i.test(s)) return 'TW';
-  if (/美国|美國|🇺🇸|\bUnited[\s_-]*States\b|\b(?:US|USA)(?=[\d\W_]|$)/i.test(s)) return 'US';
-  return null;
-}
 function resolve(proxies, name) {
   const chain = [], seen = new Set();
   while (true) {
@@ -40,7 +34,7 @@ function resolve(proxies, name) {
     return {chain, node: name};
   }
 }
-function inspect(ctx, proxies, explicitGroup) {
+function inspect(ctx, proxies, explicitGroup, preferences = policy()) {
   const settingsFile = path.join(ctx.stateDir, 'settings.json');
   const settings = fs.existsSync(settingsFile) ? readJSON(settingsFile) : {};
   const main = router.engine.upstreamTarget(ctx.config, settings), group = proxies[main];
@@ -58,16 +52,16 @@ function inspect(ctx, proxies, explicitGroup) {
   const url = new URL(auto.testUrl);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw Error('Unsupported latency URL');
+  const {regions, agyChecks} = preferences;
   const candidates = [...new Set(auto.all || [])].filter(n => {
     const p = proxies[n];
     return !isHongKong(n) && p && !p.all && !NON_PROXY.test(p.type);
-  }).map(name => ({name, region: region(name)}));
-  if (!candidates.length) throw Error('No non-Hong-Kong leaf nodes selectable in the automatic group');
-  if (candidates.length > 256) throw Error('More than 256 eligible nodes; narrow the existing group before running');
+  }).map(name => ({name, region: region(name)}))
+    .filter(c => !regions.length || regions.includes(c.region));
   const alias = proxies[router.engine.group];
   if (alias && (alias.type !== 'Selector' || alias.now !== main || alias.all?.length !== 1 || alias.all[0] !== main))
     throw Error('AI alias no longer follows the UI main selector; diagnose without changing it');
-  return {main, originalSelection: group.now, latencyGroup, originalFixed: auto.fixed || null,
+  return {main, regions, agyChecks, originalSelection: group.now, latencyGroup, originalFixed: auto.fixed || null,
     mainUsesAutomaticGroup: group.now === latencyGroup, testURL: auto.testUrl, candidates,
     aiAliasFollowsMain: alias ? true : null};
 }
@@ -87,11 +81,11 @@ async function measure(api, name, url, expectedStatus) {
     return {name, region: region(name), delayMs: result.delay, reachable: true};
   } catch { return {name, region: region(name), delayMs: null, reachable: false}; }
 }
-async function assessCandidate(api, candidate, cancelled = () => false) {
+async function assessCandidate(api, candidate, cancelled = () => false, servicesToTest = SERVICES) {
   const rounds = [];
   for (let round = 0; round < 2; round++) {
     if (cancelled()) return {...candidate, qualified: false, rounds, reason: 'cancelled'};
-    const services = await Promise.all(SERVICES.map(async service => ({service: service.name,
+    const services = await Promise.all(servicesToTest.map(async service => ({service: service.name,
       expectedStatus: service.status, ...await measure(api, candidate.name, service.url, service.status)})));
     rounds.push(services);
     if (services.some(s => !s.reachable)) return {...candidate, qualified: false, rounds, reason: 'service-unavailable'};
@@ -102,8 +96,9 @@ async function assessCandidate(api, candidate, cancelled = () => false) {
     meanServiceMs: Math.round(delays.reduce((sum, value) => sum + value, 0) / delays.length)};
 }
 async function probeServices(ctx, api, main, selected, options = {}, probe = publicProbe) {
-  const serviceChecks = await Promise.all(SERVICES.map(async service => ({service: service.name,
-    ...await probe(ctx, api, main, selected, {...options, url: service.url, expectedStatus: service.status})})));
+  const targets = services(options.agyChecks ?? policy().agyChecks);
+  const serviceChecks = await Promise.all(targets.map(async service => ({service: service.name,
+    ...await probe(ctx, api, main, selected, {...options, head: service.head || options.head, url: service.url, expectedStatus: service.status})})));
   return {...serviceChecks[0], serviceChecks,
     allServicesVerified: serviceChecks.every(p => p.publicEndpointReachable && p.routeVerified)};
 }
@@ -127,7 +122,7 @@ async function publicProbe(ctx, api, main, selected, options = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('An active local HTTP/mixed port is required');
   const sourcePort = await freePort();
   let output = '', done = false, exitCode = null, observed = null, launchFailed = false;
-  const child = cp.spawn('curl', ['--silent', '--show-error', '--noproxy', '', '--proxy', 'http://127.0.0.1:' + port,
+  const child = cp.spawn('curl', ['-q', '--silent', '--show-error', '--noproxy', '', '--proxy', 'http://127.0.0.1:' + port,
     '--local-port', String(sourcePort), '--connect-timeout', '6', '--max-time', '12', '--max-filesize', '65536',
     ...(options.head ? ['--head'] : ['--range', '0-1023']), '--output', os.devNull, '--write-out', '%{json}', target.href], {stdio: ['ignore', 'pipe', 'ignore']});
   child.stdout.on('data', b => { if (output.length < 32768) output += b; });
@@ -179,6 +174,7 @@ async function run(ctx, api, command, options = {}, deps = {}) {
   if(ctx.client==='clash-app')await api('GET','/proxies');
   const initialHash = hash(), proxies = (await api('GET', '/proxies')).proxies;
   const plan = inspect(ctx, proxies, options.latencyGroup);
+  const preferencesChanged = next => plan.agyChecks !== next.agyChecks || plan.regions.join() !== next.regions.join();
   const report = {version: 1, command, startedAt: new Date().toISOString(), ...plan, greenThresholdMs: LIMIT_MS,
     changes: [], authenticatedCodexSessionVerified: false};
   delete report.candidates;
@@ -186,20 +182,22 @@ async function run(ctx, api, command, options = {}, deps = {}) {
     const current = resolve(proxies, plan.main);
     report.current = current;
     const checked = await probeServices(ctx, api, plan.main, current.node,
-      {via: plan.mainUsesAutomaticGroup ? plan.latencyGroup : undefined}, probe);
+      {agyChecks: plan.agyChecks, via: plan.mainUsesAutomaticGroup ? plan.latencyGroup : undefined}, probe);
     report.probe = checked.serviceChecks[0]; report.serviceChecks = checked.serviceChecks;
     report.status = checked.allServicesVerified ? 'public-endpoint-ok' : 'needs-attention';
     return report;
   }
   if (!plan.mainUsesAutomaticGroup) { report.status = 'paused-main-not-automatic'; return report; }
+  if (plan.candidates.length > 256) throw Error('More than 256 eligible nodes; narrow the existing group before running');
   const onProgress = options.onProgress || (() => {});
   const currentNode = resolve(proxies, plan.main).node;
   const candidates = options.excludeCurrent ? plan.candidates.filter(c => c.name !== currentNode) : plan.candidates;
   report.excludedCurrentNode = options.excludeCurrent ? currentNode : null;
+  if (!candidates.length) return {...report, status: 'no-matching-candidate'};
   onProgress({stage: 'testing', total: candidates.length});
   const measured = await pool(candidates, CONCURRENCY, async c => {
     if (cancelled()) return {...c, reachable: false, delayMs: null};
-    return measure(api, c.name, plan.testURL);
+    return plan.agyChecks ? measure(api, c.name, AGY.url, AGY.status) : measure(api, c.name, plan.testURL);
   });
   const ranked = measured.filter(x => x.reachable).sort((a, b) => a.delayMs - b.delayMs || a.name.localeCompare(b.name));
   report.measurements = measured; report.tested = measured.length; report.reachable = ranked.length;
@@ -208,7 +206,13 @@ async function run(ctx, api, command, options = {}, deps = {}) {
   if (!ranked.length) { report.status = 'no-responsive-candidate'; return report; }
   const shortlist = ranked.slice(0, PREFLIGHT_LIMIT);
   onProgress({stage: 'qualifying', total: shortlist.length});
-  report.preflight = await pool(shortlist, 2, candidate => (deps.assess || assessCandidate)(api, candidate, cancelled));
+  const targets = services(plan.agyChecks);
+  report.preflight = await pool(shortlist, 2, async candidate => {
+    const result = await (deps.assess || assessCandidate)(api, candidate, cancelled, targets);
+    if (!plan.agyChecks || !result.qualified || cancelled()) return result;
+    const groupProbe = await measure(api, candidate.name, plan.testURL);
+    return {...result, groupProbe, qualified: groupProbe.reachable};
+  });
   const qualified = report.preflight.filter(c => c.qualified).sort((a, b) =>
     a.scoreMs - b.scoreMs || a.meanServiceMs - b.meanServiceMs || a.delayMs - b.delayMs || a.name.localeCompare(b.name));
   report.qualified = qualified.length; report.preflightLimit = PREFLIGHT_LIMIT; report.best = qualified[0] || null;
@@ -218,7 +222,8 @@ async function run(ctx, api, command, options = {}, deps = {}) {
   const selected = report.best.name;
   const fresh = (await api('GET', '/proxies')).proxies;
   const currentPlan = inspect(ctx, fresh, options.latencyGroup);
-  if (fresh[plan.main]?.now !== plan.latencyGroup || currentPlan.main !== plan.main || currentPlan.testURL !== plan.testURL ||
+  if (preferencesChanged(currentPlan) || resolve(fresh, plan.main).node !== currentNode ||
+      fresh[plan.main]?.now !== plan.latencyGroup || currentPlan.main !== plan.main || currentPlan.testURL !== plan.testURL ||
       currentPlan.originalFixed !== plan.originalFixed ||
       !currentPlan.candidates.some(c => c.name === selected) || hash() !== initialHash)
     throw Error('Main selection, subscription or candidate membership changed during measurement; stopped without switching');
@@ -237,15 +242,15 @@ async function run(ctx, api, command, options = {}, deps = {}) {
     const after = (await api('GET', '/proxies')).proxies;
     if (after[plan.main]?.now !== plan.latencyGroup || after[plan.latencyGroup]?.fixed !== selected ||
         after[plan.latencyGroup]?.now !== selected) throw Error('Main -> automatic -> fixed node hierarchy was not retained');
-    inspect(ctx, after, options.latencyGroup);
+    if (preferencesChanged(inspect(ctx, after, options.latencyGroup))) throw Error('Recovery preferences changed');
     report.finalLatency = await measure(api, plan.main, plan.testURL);
-    const checked = await probeServices(ctx, api, plan.main, selected, {via: plan.latencyGroup}, probe);
+    const checked = await probeServices(ctx, api, plan.main, selected, {via: plan.latencyGroup, agyChecks: plan.agyChecks}, probe);
     report.probe = checked.serviceChecks[0]; report.serviceChecks = checked.serviceChecks;
     const final = (await api('GET', '/proxies')).proxies;
     if (cancelled() || final[plan.main]?.now !== plan.latencyGroup || final[plan.latencyGroup]?.fixed !== selected ||
         final[plan.latencyGroup]?.now !== selected || hash() !== initialHash)
       throw Error('Cancelled or configuration/selection changed during verification');
-    inspect(ctx, final, options.latencyGroup);
+    if (preferencesChanged(inspect(ctx, final, options.latencyGroup))) throw Error('Recovery preferences changed');
     // The subscription's latency URL is a diagnostic, not an availability gate.
     // A >200ms sample must not discard a node whose real service checks pass.
     if (!checked.allServicesVerified)
@@ -290,13 +295,13 @@ async function main(argv, options = {}) {
     let result;
     if (command === 'rollback') {
       const undo = readJSON(undoFile), proxies = (await api('GET', '/proxies')).proxies;
-      const plan = inspect(ctx, proxies, opts['--latency-group']);
+      const plan = inspect(ctx, proxies, opts['--latency-group'], {regions: [], agyChecks: false});
       if (plan.main !== undo.main || plan.latencyGroup !== undo.group) throw Error('Main/automatic group changed or legacy rollback; stopped');
       result = {command, ...(await restore(api, undo))};
       result.status = result.restored ? 'rolled-back' : 'rollback-skipped';
     } else result = await run(ctx, api, command, {latencyGroup: opts['--latency-group'], excludeCurrent: !!options.excludeCurrent,
-      onProgress: p => process.stderr.write(p.stage === 'testing' ? 'Testing ' + p.total + ' non-Hong-Kong nodes…\n' :
-        p.stage === 'qualifying' ? 'Checking ChatGPT / Google / GitHub on ' + p.total + ' candidates without switching…\n' : 'Verifying the selected main node…\n')},
+      onProgress: p => process.stderr.write(p.stage === 'testing' ? 'Testing ' + p.total + ' eligible nodes…\n' :
+        p.stage === 'qualifying' ? 'Checking public endpoints on ' + p.total + ' candidates without switching…\n' : 'Verifying the selected main node…\n')},
     {cancelled: () => cancelled, saveUndo: undo => router.writePrivate(undoFile, JSON.stringify(undo, null, 2) + '\n')});
     if(ctx.client==='clash-app'){result.sourceEvidenceKind='controller-observation';if(result.subscriptionUnchanged){delete result.subscriptionUnchanged;result.observedPolicyUnchanged=true;}}
     result.finishedAt = new Date().toISOString();
@@ -316,13 +321,16 @@ function summary(r, {includeClient = true} = {}) {
   const labels = {recovered: '自动选择的固定节点已更新，并通过公开连通性验证', planned: '测速预览完成，未切换节点',
     'paused-main-not-automatic': '主组当前未指向自动选择，已暂停，保留你的选择',
     'public-endpoint-ok': '当前 ChatGPT / Google / GitHub 公开端点和连接链路正常', 'needs-attention': '当前公开连通性检查未通过',
-    'no-verified-candidate': '候选未通过 ChatGPT / Google / GitHub 双轮检测，未切换节点',
+    'no-matching-candidate': '没有符合条件的候选，保留当前节点。请检查 proxy region list 和自动组成员。',
+    'no-verified-candidate': '候选未通过双轮检测，未切换节点',
     'no-responsive-candidate': '初筛没有响应的候选，未切换节点', 'verification-failed': '验证失败，已停止',
     cancelled: '已取消', 'rolled-back': '已恢复自动组原固定节点或自动模式', 'rollback-skipped': '当前选择已变化，未覆盖'};
   const lines = [...(includeClient && r.clientName ? [clientLine(r)] : []), labels[r.status] || r.status];
-  if (r.tested !== undefined) lines.push('测速：' + r.tested + ' 个非香港节点，' + r.reachable + ' 个有响应');
+  if (r.regions) lines.push(describe(r.regions));
+  if (r.agyChecks) lines.push('AGY 根路径预期 HTTP 404，仅检查 HTTPS 链路。');
+  if (r.tested !== undefined) lines.push('测速：' + r.tested + ' 个候选节点，' + r.reachable + ' 个有响应');
   if (r.fastest) lines.push('最快：' + r.fastest.name + ' · ' + r.fastest.delayMs + 'ms');
-  if (r.best) lines.push('已验证最佳：' + r.best.name + ' · 三站最慢响应 ' + r.best.scoreMs + 'ms');
+  if (r.best) lines.push('已验证最佳：' + r.best.name + ' · 最慢响应 ' + r.best.scoreMs + 'ms');
   if (r.selected) lines.push('当前主节点：' + r.selected);
   if (r.current) lines.push('当前链路：' + r.current.chain.join(' → '));
   if (r.finalLatency) lines.push('主选择复测：' + (r.finalLatency.delayMs ?? 'timeout') + 'ms');
