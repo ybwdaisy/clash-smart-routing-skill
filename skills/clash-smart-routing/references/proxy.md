@@ -111,6 +111,28 @@ macOS 上的 Clash Verge / Rev 在执行 `proxy setup` 后，由已有后台管�
 - 切换或断开后，下次成功同步会清理旧的自动规则。手动添加的系统绕过、个人直连和 `noProxy` 保留。与已有 VPN 域名或内网主机映射重叠时以显式配置为准。管理器不会改写订阅、TUN 网段或其他网络的 DNS。
 - 执行 `proxy status` 检查 Tailscale 行。用 `proxy doctor` 加上实际访问地址和端口（TailRemote 通常为 7443），核对直连和代理均有响应，再用浏览器访问另一台设备。若没有识别到网络，检查系统分域 DNS 和 Tailscale 的 DNS 设置。不要将整个 `ts.net` 加入直连清单。
 
+<a id="tun-dns"></a>
+
+### 纯 TUN 与 Tailscale 的 DNS 共存（可选）
+
+适用于 macOS 上同时开启 Clash Verge / Rev TUN 与 Tailscale，显式代理正常、纯 TUN 下部分 HTTPS 连接却中断的情况。Tailscale 的空匹配项可能让公网请求也使用它的解析结果。此时流量虽然进入 TUN，内核拿到的却可能只有错误的目标 IP。先确认组织允许将公网 DNS 交给本机分流。若管理员要求全域 DNS、正在用出口节点接管 DNS 或不确定私有域名依赖，请保留现有设置。
+
+**启用前**　记录 Tailscale 的可达设备和每条公司 VPN 的实际服务。用 `scutil --dns` 查看默认解析器，运行 `dscacheutil -q host -a name chatgpt.com`，比较 `curl -q --noproxy '*' -I https://chatgpt.com/robots.txt` 与 `proxy check`。前者绕开显式代理，后者走本地代理。两者都失败时先排查节点。
+
+```sh
+proxy tun-dns check       # 读取服务和接口，编译临时检查器，不写入 DNS
+proxy tun-dns install     # 确认需要且允许系统级修改后执行一次
+proxy tun-dns status      # active / standby / checking / paused / rolled-back
+```
+
+- 仅支持装有 Xcode Command Line Tools 的 macOS、可验证的 Verge 内核、标准 `198.18.0.0/16` Fake-IP、主 IPv4 DNS 经该 TUN 可达，以及独立版 Tailscale 的唯一 MagicDNS 服务。根据系统服务、接口和实际 DNS 回答判定。识别不唯一、已有自定义匹配顺序、缺少私网后缀或没有空匹配项时不安装。预检成功只表示具备条件，不能证明故障原因。
+- `install` 使用管理员认证安装本机系统服务 `local.clash-tun-split`，对该 Mac 所有用户生效。程序在 `/Library/PrivilegedHelperTools/local.clash-tun-split/`，启动项在 `/Library/LaunchDaemons/local.clash-tun-split.plist`。探测时降权，仅使用系统工具。启动项记录安装时核验的 HTTP 端口。若更改端口，需卸载并重新安装此组件。
+- 每 5 秒检查服务状态。两条隧道同时运行且预检通过时，仅从 Tailscale **当前动态 DNS 配置** 的 `SupplementalMatchDomains` 移除空字符串。保留显式后缀、搜索域、MagicDNS 地址和其他网络服务。公网查询沿主 DNS 路由进入 TUN。不会修改 Tailnet 控制台、订阅、VPN 路由或系统代理开关。
+- 每次应用前先在 `/var/db/local.clash-tun-split.plist` 保存本机恢复记录。独立于当前终端的守护检查 Fake-IP 和经纯 TUN、回环代理访问 ChatGPT 公开文件的结果。验证预算 20 秒，失败、超时或验证中崩溃后重新启动时尝试回退，目标是在 30 秒内还原本次 DNS 改动。系统卡死或上游断网时无法保证恢复时长。已生效后不持续请求外网。状态显示上次验证结果，不能代替实时业务测试。
+- TUN 或 Tailscale 退出时，只还原仍与本工具所写内容完全一致的配置。服务已断开不重建，外部更改不覆盖。重复被改写时暂停。先检查其他网络管理程序。普通 `proxy setup`、`proxy setup --fresh`、`proxy off` 和 `proxy uninstall` 都不管理这个独立组件。
+
+**验收与撤销**　确认 `proxy tun-dns status` 为 `active`，再用 `proxy tun-dns check` 复测。用禁用显式代理的 Chrome 测试原网站，核对 Clash 的 TUN 连接和域名规则。用 `dscacheutil` 复核私网完整域名与短名，执行 `tailscale ping <已知在线设备>`。逐条检查公司 Git、网卡和官网。公开端点通过不代表已登录，证书过期需单独处理。如有异常，运行 `proxy tun-dns uninstall`，按系统提示认证后核对原解析。独立旧版守护会被识别并保留，需用其原有卸载方式维护。
+
 <a id="openvpn-system-bypass"></a>
 
 ### Chrome 上外网正常，内网 Git 经系统代理返回 502

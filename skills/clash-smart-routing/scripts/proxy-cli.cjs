@@ -113,6 +113,7 @@ async function main(argv){const args=[...argv],command=args.shift()||'on';
   const child=cp.spawnSync(args[0],args.slice(1),{stdio:'inherit',env});if(child.error)throw child.error;process.exitCode=child.status??1;return;
  }
  if(command==='auto')return feature('recovery',args);
+ if(command==='tun-dns')return require('./tun-dns.cjs').command(args);
  if(command==='monitor')return feature('learning',args);
  if(command==='config'&&args[0]==='pair-clash-app'){const opts={};args.shift();while(args.length){const k=args.shift();if(k==='--allow-native-vpn'){opts.allowNativeVpn=true;continue}if(!['--controller','--secret-file'].includes(k)||!args.length)throw Error('Use config pair-clash-app --controller <local URL> --secret-file <private file> --allow-native-vpn');opts[k==='--controller'?'controller':'secretFile']=args.shift();}return require('./clash-app-client.cjs').register(opts);}
  if(command==='config')return r.main(args);
